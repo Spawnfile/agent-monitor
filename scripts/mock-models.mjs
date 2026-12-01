@@ -58,7 +58,7 @@ export function buildModels(mid) {
 }
 `;
 
-const tmp = mkdtempSync(join(tmpdir(), 'agent-monitor-models-'));
+const tmp = mkdtempSync(join(tmpdir(), 'claude-agent-lens-models-'));
 try {
   const outfile = join(tmp, 'models.mjs');
   await esbuild.build({

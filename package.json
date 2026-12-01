@@ -1,21 +1,54 @@
 {
-  "name": "agent-monitor",
-  "displayName": "Agent Monitor",
+  "name": "claude-agent-lens",
+  "displayName": "Claude Agent Lens",
   "description": "Read-only, local monitor for Claude Code CLI sessions, subagents, tool activity and Git worktrees.",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "AlperEkmekci",
   "private": true,
   "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1e1f24",
+    "theme": "dark"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/Spawnfile/agent-monitor.git"
   },
+  "homepage": "https://github.com/Spawnfile/agent-monitor#readme",
+  "bugs": {
+    "url": "https://github.com/Spawnfile/agent-monitor/issues"
+  },
+  "qna": "https://github.com/Spawnfile/agent-monitor/issues",
+  "pricing": "Free",
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
     "Visualization",
+    "AI",
     "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "agents",
+    "subagents",
+    "ai agents",
+    "multi-agent",
+    "git",
+    "worktree",
+    "git worktree",
+    "commit graph",
+    "observability",
+    "monitor",
+    "monitoring",
+    "dashboard",
+    "session",
+    "transcript",
+    "logs",
+    "read-only",
+    "visualization"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [],
@@ -30,92 +63,92 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "agentMonitor",
-          "title": "Agent Monitor",
+          "id": "claudeAgentLens",
+          "title": "Claude Agent Lens",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "agentMonitor": [
+      "claudeAgentLens": [
         {
-          "id": "agentMonitor.agents",
+          "id": "claudeAgentLens.agents",
           "name": "Agents"
         }
       ]
     },
     "viewsWelcome": [
       {
-        "view": "agentMonitor.agents",
-        "contents": "No session selected.\n[Select Live Session](command:agentMonitor.selectSession)\n[Open Mock Scenario](command:agentMonitor.openMock)"
+        "view": "claudeAgentLens.agents",
+        "contents": "No session selected.\n[Select Live Session](command:claudeAgentLens.selectSession)\n[Open Mock Scenario](command:claudeAgentLens.openMock)"
       }
     ],
     "commands": [
       {
-        "command": "agentMonitor.openDashboard",
+        "command": "claudeAgentLens.openDashboard",
         "title": "Open Dashboard",
-        "category": "Agent Monitor",
+        "category": "Claude Agent Lens",
         "icon": "$(graph)"
       },
       {
-        "command": "agentMonitor.selectSession",
+        "command": "claudeAgentLens.selectSession",
         "title": "Select Live Session",
-        "category": "Agent Monitor",
+        "category": "Claude Agent Lens",
         "icon": "$(list-selection)"
       },
       {
-        "command": "agentMonitor.openMock",
+        "command": "claudeAgentLens.openMock",
         "title": "Open Mock Scenario",
-        "category": "Agent Monitor",
+        "category": "Claude Agent Lens",
         "icon": "$(beaker)"
       },
       {
-        "command": "agentMonitor.refresh",
+        "command": "claudeAgentLens.refresh",
         "title": "Refresh",
-        "category": "Agent Monitor",
+        "category": "Claude Agent Lens",
         "icon": "$(refresh)"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "agentMonitor.openDashboard",
-          "when": "view == agentMonitor.agents",
+          "command": "claudeAgentLens.openDashboard",
+          "when": "view == claudeAgentLens.agents",
           "group": "navigation@1"
         },
         {
-          "command": "agentMonitor.selectSession",
-          "when": "view == agentMonitor.agents",
+          "command": "claudeAgentLens.selectSession",
+          "when": "view == claudeAgentLens.agents",
           "group": "navigation@2"
         },
         {
-          "command": "agentMonitor.openMock",
-          "when": "view == agentMonitor.agents",
+          "command": "claudeAgentLens.openMock",
+          "when": "view == claudeAgentLens.agents",
           "group": "navigation@3"
         },
         {
-          "command": "agentMonitor.refresh",
-          "when": "view == agentMonitor.agents",
+          "command": "claudeAgentLens.refresh",
+          "when": "view == claudeAgentLens.agents",
           "group": "navigation@4"
         }
       ]
     },
     "configuration": {
-      "title": "Agent Monitor",
+      "title": "Claude Agent Lens",
       "properties": {
-        "agentMonitor.claudeConfigDir": {
+        "claudeAgentLens.claudeConfigDir": {
           "type": "string",
           "default": "",
           "description": "Override Claude Code config dir (default: CLAUDE_CONFIG_DIR or ~/.claude)."
         },
-        "agentMonitor.commitLimit": {
+        "claudeAgentLens.commitLimit": {
           "type": "number",
           "default": 100,
           "minimum": 10,
           "maximum": 2000,
           "description": "Commits shown in the graph."
         },
-        "agentMonitor.pollIntervalMs": {
+        "claudeAgentLens.pollIntervalMs": {
           "type": "number",
           "default": 1500,
           "minimum": 500,
@@ -130,7 +163,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "preview": "node scripts/build.mjs && node scripts/preview.mjs",
-    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o agent-monitor-0.1.0.vsix",
+    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.1.0.vsix",
     "mock-models": "node scripts/mock-models.mjs"
   },
   "devDependencies": {

@@ -2,7 +2,8 @@
 
 ## 0.1.0 — 2026-12-01
 
-First release (MVP).
+First Marketplace release (MVP) as **Claude Agent Lens** (developed under the working name "Agent Monitor";
+command, view and setting ids use the `claudeAgentLens.*` prefix).
 
 - **Agent tree** in the Activity Bar: lead agent, subagents and nested subagents built only from launch evidence;
   agents without a provable parent are grouped under "Unresolved parent". Evidence-based status

@@ -1,4 +1,4 @@
-# Agent Monitor: webview design
+# Claude Agent Lens: webview design
 
 Scope: the dashboard webview (`webview/*`, `src/ui/webviewHtml.ts`) and its dev-only preview and screenshot tooling (`scripts/preview*.{mjs,css}`, `scripts/sample-model.ts`, `scripts/screenshots.mjs`).
 

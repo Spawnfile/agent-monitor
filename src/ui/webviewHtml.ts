@@ -1,4 +1,4 @@
-// HTML shell for the Agent Monitor webview. Shared by the extension panel and the dev preview.
+// HTML shell for the Claude Agent Lens webview. Shared by the extension panel and the dev preview.
 // Strict CSP: no inline styles, only the single nonce'd script, local resources only.
 
 export interface WebviewHtmlOptions {
@@ -33,10 +33,10 @@ export function webviewHtml(opts: WebviewHtmlOptions): string {
     <meta http-equiv="Content-Security-Policy" content="${escAttr(csp)}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     ${styles}
-    <title>Agent Monitor</title>
+    <title>Claude Agent Lens</title>
   </head>
   <body>
-    <div id="app" class="app" aria-live="off"><p class="boot">Loading Agent Monitor…</p></div>
+    <div id="app" class="app" aria-live="off"><p class="boot">Loading Claude Agent Lens…</p></div>
     <script nonce="${escAttr(nonce)}" src="${escAttr(scriptUri)}"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-/* Agent Monitor webview.
+/* Claude Agent Lens webview.
    Theme: only VS Code --vscode-* variables (dark / light / high contrast).
    Tokens are declared on body (VS Code sets --vscode-* on <html>; the preview on <body>), so
    var() references resolve wherever the variables live.

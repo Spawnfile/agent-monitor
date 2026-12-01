@@ -109,7 +109,7 @@ function resultFlags(r: ToolResultSummary | ToolResultView | undefined, state: A
     if (state === 'pending' || state === undefined) out.push(h('span', { class: 'flag flag-pending' }, 'No result yet'));
     return out;
   }
-  if (r.truncated) out.push(h('span', { class: 'flag flag-warn', title: 'Agent Monitor shortened this output to keep memory bounded.' }, 'Truncated for display'));
+  if (r.truncated) out.push(h('span', { class: 'flag flag-warn', title: 'Claude Agent Lens shortened this output to keep memory bounded.' }, 'Truncated for display'));
   if (r.sourceTruncated) out.push(h('span', { class: 'flag flag-warn', title: 'The transcript itself records a cut or externally persisted output.' }, 'Truncated at source'));
   if (r.interrupted) out.push(h('span', { class: 'flag flag-interrupted' }, 'Interrupted'));
   if (r.background) out.push(h('span', { class: 'flag flag-bg', title: `Background task ${r.background}` }, 'Background task'));

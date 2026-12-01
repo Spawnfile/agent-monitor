@@ -1,4 +1,4 @@
-// Agent Monitor webview entry. Receives ViewModel snapshots from the host and renders them.
+// Claude Agent Lens webview entry. Receives ViewModel snapshots from the host and renders them.
 // Security: every piece of model data reaches the DOM via textContent/createTextNode (see render/dom.ts).
 import type { HostMessage, ViewModel, WebviewMessage } from '../src/shared/types';
 import { h, icon, cls, fmtTime, fmtDateTime, midText } from './render/dom';
@@ -190,8 +190,8 @@ function renderReplay(m: ViewModel): HTMLElement | null {
 const STATE_COPY: Record<Exclude<ViewModel['state'], 'ok'>, { title: string; body: string; kind: 'info' | 'warning' }> = {
   loading: { title: 'Loading session…', body: 'Reading the session log. Large logs are read incrementally.', kind: 'info' },
   empty: { title: 'This session has no events yet', body: 'The log exists but contains no agent activity. The view updates as Claude Code appends to it.', kind: 'info' },
-  'no-session': { title: 'No session selected', body: 'Run “Agent Monitor: Select Live Session” to pick a Claude Code session for this workspace, or “Agent Monitor: Open Mock Scenario” to explore with synthetic data.', kind: 'info' },
-  untrusted: { title: 'Live monitoring is off in untrusted workspaces', body: 'Agent Monitor reads local Claude Code logs only in trusted workspaces. Trust this workspace to enable it; Mock Mode works without trust.', kind: 'warning' },
+  'no-session': { title: 'No session selected', body: 'Run “Claude Agent Lens: Select Live Session” to pick a Claude Code session for this workspace, or “Claude Agent Lens: Open Mock Scenario” to explore with synthetic data.', kind: 'info' },
+  untrusted: { title: 'Live monitoring is off in untrusted workspaces', body: 'Claude Agent Lens reads local Claude Code logs only in trusted workspaces. Trust this workspace to enable it; Mock Mode works without trust.', kind: 'warning' },
   error: { title: 'Could not load the session', body: 'The session log could not be read. Refresh to retry.', kind: 'warning' },
 };
 

@@ -22,7 +22,7 @@ Evidence was collected read-only by scanning key names / value types of existing
 | # | Claim | Evidence | Version/Platform | Status | Impact | Next step |
 |---|---|---|---|---|---|---|
 | C1 | Session logs live in `<configDir>/projects/<encoded-cwd>/<sessionId>.jsonl` | 41 session files observed | CLI 2.1.322 / Linux | VERIFIED (Linux) | Discovery | Verify on Windows; do **not** rely on the dir-name encoding — match sessions by the `cwd` field inside records |
-| C2 | Config dir = `CLAUDE_CONFIG_DIR` or `~/.claude` | Docs; Linux default observed | — | DOC + VERIFIED default | Log root | Setting `agentMonitor.claudeConfigDir` as override |
+| C2 | Config dir = `CLAUDE_CONFIG_DIR` or `~/.claude` | Docs; Linux default observed | — | DOC + VERIFIED default | Log root | Setting `claudeAgentLens.claudeConfigDir` as override |
 | C3 | Subagent transcripts: `<sessionId>/subagents/agent-<agentId>.jsonl` + `agent-<agentId>.meta.json` | 63 subagent files, 63 meta files | CLI 2.1.322 | VERIFIED | Agent tree | — |
 | C4 | Meta keys: `agentType`, `description`, `toolUseId`, `spawnDepth`, optional `model`, `finished`, `isFork`, `isBuiltIn` | Key inventory of meta files | CLI 2.1.322 | VERIFIED | Agent details | Unknown keys ignored |
 | C5 | Parent link: `meta.toolUseId` equals the `id` of an `Agent` `tool_use` block in the parent transcript | 62/63 found in main transcript, 1/63 inside another subagent transcript | CLI 2.1.322 | VERIFIED | Parent–child edges built from evidence only | Missing match → unresolved parent node |

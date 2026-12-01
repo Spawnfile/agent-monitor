@@ -1,53 +1,66 @@
-# Local install
+# Install
 
-Agent Monitor ships as a single `.vsix` file that works on both Linux and Windows desktop VS Code (1.90 or newer).
-You need `git` on your `PATH` and Claude Code CLI installed. Node.js is only needed to build from source.
+Claude Agent Lens works on desktop VS Code 1.90 or newer on Linux and Windows.
+You need `git` on your `PATH` and the Claude Code CLI installed. Node.js is only needed to build from source.
 
-## 1. Get the VSIX
+## 1. From the Marketplace (recommended)
 
-Download `agent-monitor-0.1.0.vsix` and `agent-monitor-0.1.0.vsix.sha256` from the
-[v0.1.0 release](../../releases/tag/v0.1.0), or use the GitHub CLI:
+In VS Code open the **Extensions** view (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>), search for
+**Claude Agent Lens** and click **Install**. Or from a terminal (Linux and Windows):
+
+```sh
+code --install-extension AlperEkmekci.claude-agent-lens
+```
+
+Updates arrive automatically through the Marketplace.
+
+## 2. From a VSIX file (offline or pinned version)
+
+Download `claude-agent-lens-0.1.0.vsix` and `claude-agent-lens-0.1.0.vsix.sha256` from the
+[v0.1.0 release](https://github.com/Spawnfile/agent-monitor/releases/tag/v0.1.0), or use the GitHub CLI:
 
 ```sh
 gh release download v0.1.0 --repo Spawnfile/agent-monitor
 ```
 
-## 2. Verify and install
-
 **Linux**
 
 ```sh
-sha256sum -c agent-monitor-0.1.0.vsix.sha256
-code --install-extension agent-monitor-0.1.0.vsix
+sha256sum -c claude-agent-lens-0.1.0.vsix.sha256
+code --install-extension claude-agent-lens-0.1.0.vsix
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-(Get-FileHash .\agent-monitor-0.1.0.vsix -Algorithm SHA256).Hash.ToLower()
-Get-Content .\agent-monitor-0.1.0.vsix.sha256   # the two hashes must match
-code --install-extension .\agent-monitor-0.1.0.vsix
+(Get-FileHash .\claude-agent-lens-0.1.0.vsix -Algorithm SHA256).Hash.ToLower()
+Get-Content .\claude-agent-lens-0.1.0.vsix.sha256   # the two hashes must match
+code --install-extension .\claude-agent-lens-0.1.0.vsix
 ```
 
 You can also install from the UI: **Extensions** view → `…` → **Install from VSIX…**.
-On a managed (company) machine, installing from VSIX may be blocked by policy. Check with your admin first.
+On a managed (company) machine, installing extensions or VSIX files may be restricted by policy. Check with your admin first.
 
 ## 3. Use it
 
 1. Open your Git repository in VS Code.
-2. Click the **Agent Monitor** icon in the Activity Bar.
+2. Click the **Claude Agent Lens** icon in the Activity Bar.
 3. Try **Open Mock Scenario** to see the UI without Claude Code.
 4. Run `claude` in the integrated terminal, give it a task, then click **Select Live Session**.
 
 Claude Code logs are read from `~/.claude/projects` (Linux) or `%USERPROFILE%\.claude\projects` (Windows).
-Set `agentMonitor.claudeConfigDir` if you use a custom `CLAUDE_CONFIG_DIR`.
+Set `claudeAgentLens.claudeConfigDir` if you use a custom `CLAUDE_CONFIG_DIR`.
 Run Claude Code natively on Windows (PowerShell or cmd). Sessions started inside WSL are not visible to Windows VS Code.
 
 ## Uninstall
 
+From the **Extensions** view (gear icon → **Uninstall**), or:
+
 ```sh
-code --uninstall-extension local.agent-monitor
+code --uninstall-extension AlperEkmekci.claude-agent-lens
 ```
+
+Uninstalling removes the extension only; Claude Code and Git settings are untouched.
 
 ## Build from source
 
@@ -58,7 +71,8 @@ git clone https://github.com/Spawnfile/agent-monitor.git
 cd agent-monitor
 npm ci
 npm test
-npm run package          # creates agent-monitor-0.1.0.vsix
+npm run package          # creates claude-agent-lens-0.1.0.vsix
+sha256sum claude-agent-lens-0.1.0.vsix > claude-agent-lens-0.1.0.vsix.sha256
 ```
 
 **Windows (PowerShell)**
@@ -68,5 +82,7 @@ git clone https://github.com/Spawnfile/agent-monitor.git
 cd agent-monitor
 npm ci
 npm test
-npm run package
+npm run package          # creates claude-agent-lens-0.1.0.vsix
 ```
+
+Then install the VSIX as in section 2.

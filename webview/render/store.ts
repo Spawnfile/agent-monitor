@@ -206,7 +206,7 @@ export class DetailCache {
   private pump(): void {
     while (this.inFlight.size < MAX_IN_FLIGHT && this.queue.length) {
       const id = this.queue.shift()!;
-      this.inFlight.set(id, setTimeout(() => this.receive(id, undefined, null, 'No response from Agent Monitor for this output. Collapse and expand to retry.'), TIMEOUT_MS));
+      this.inFlight.set(id, setTimeout(() => this.receive(id, undefined, null, 'No response from Claude Agent Lens for this output. Collapse and expand to retry.'), TIMEOUT_MS));
       this.post({ type: 'activityDetail', id });
     }
   }

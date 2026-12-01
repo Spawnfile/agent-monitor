@@ -73,7 +73,7 @@ function parallelWorktrees(): MockScenario {
   const root = new Transcript(tl, { sessionId: SID, agentId: null, cwd: REPO, gitBranch: 'main' });
   root.prompt(0, 'Mock task: implement the parser, write docs and run lint in parallel (synthetic prompt).');
   root.say(600, 'Mock plan: one worktree per feature, three parallel subagents.');
-  root.tool(1000, 1300, 'Read', { file_path: `${REPO}/README.md` }, '# mock-repo\nSynthetic README for Agent Monitor mock mode.\n');
+  root.tool(1000, 1300, 'Read', { file_path: `${REPO}/README.md` }, '# mock-repo\nSynthetic README for Claude Agent Lens mock mode.\n');
 
   root.shell(2000, 2600, 'git worktree add ../repo-wt/feat-a -b agent/feat-a', {
     stdout: "Preparing worktree (new branch 'agent/feat-a')\nHEAD is now at " + short(c2.sha) + ' test: mock config tests\n',

@@ -82,7 +82,7 @@ export const ready = (async () => {
   model = { ...structuredClone({ ...scn.model, activities: [] }) };
   const theme = params.get('theme') === 'light' || params.get('theme') === 'dark' ? params.get('theme') : scn.theme;
   document.body.classList.add(theme === 'light' ? 'vscode-light' : 'vscode-dark');
-  document.title = 'Agent Monitor preview: ' + scn.id + ' (mock data)';
+  document.title = 'Claude Agent Lens preview: ' + scn.id + ' (mock data)';
   state = { v: 1, ...scn.ui };
   // Optional UI presets via query: agent=<agentId|root> tab= pane= commit=<sha prefix> wt=<path> open=1 follow=1
   const qa = params.get('agent');
@@ -186,8 +186,8 @@ await esbuild.build({ entryPoints: [join(root, 'scripts/sample-model.ts')], bund
 const { scenarios } = await import(pathToFileURL(scnTmp).href);
 rmSync(scnTmp);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-writeFileSync(join(out, 'scenarios.html'), `<!DOCTYPE html><meta charset="utf-8"><title>Agent Monitor preview scenarios (mock data)</title>
-<h1>Agent Monitor preview: mock scenarios</h1><p>All data is synthetic.</p><ul>
+writeFileSync(join(out, 'scenarios.html'), `<!DOCTYPE html><meta charset="utf-8"><title>Claude Agent Lens preview scenarios (mock data)</title>
+<h1>Claude Agent Lens preview: mock scenarios</h1><p>All data is synthetic.</p><ul>
 ${pipelineModels.map((n) => `<li><a href="index.html?model=${esc(n)}&amp;theme=dark">Pipeline model: ${esc(n)}</a> (<a href="index.html?model=${esc(n)}&amp;theme=light">light</a>)</li>`).join('\n')}
 ${scenarios.map((s) => `<li><a href="index.html?scenario=${esc(s.id)}&amp;theme=dark">${esc(s.label)}</a> (<a href="index.html?scenario=${esc(s.id)}&amp;theme=light">light</a>)</li>`).join('\n')}
 </ul>`);

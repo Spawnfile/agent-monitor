@@ -39,7 +39,7 @@ function commit(cwd: string, file: string, msg: string): string {
 }
 
 beforeAll(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-monitor-git-')));
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'claude-agent-lens-git-')));
   env.HOME = base;
   env.GIT_CONFIG_GLOBAL = join(base, 'no-global-gitconfig');
   repo = join(base, 'repo');

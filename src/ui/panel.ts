@@ -24,7 +24,7 @@ export class DashboardPanel implements vscode.Disposable {
     }
     const dist = vscode.Uri.joinPath(this.extensionUri, 'dist');
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('agentMonitor.dashboard', 'Agent Monitor', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('claudeAgentLens.dashboard', 'Claude Agent Lens', vscode.ViewColumn.Active, {
       enableScripts: true,
       enableCommandUris: false,
       enableForms: false,

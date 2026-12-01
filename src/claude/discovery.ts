@@ -14,7 +14,7 @@ export class LogAccessError extends Error {
   readonly code: string;
   readonly target: string;
   constructor(target: string, code: string) {
-    super(`Cannot read Claude Code logs at ${target} (${code}). Check file permissions or the agentMonitor.claudeConfigDir setting.`);
+    super(`Cannot read Claude Code logs at ${target} (${code}). Check file permissions or the claudeAgentLens.claudeConfigDir setting.`);
     this.name = 'LogAccessError';
     this.code = code;
     this.target = target;

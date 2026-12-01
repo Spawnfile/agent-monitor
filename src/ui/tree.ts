@@ -42,7 +42,7 @@ function tooltip(a: AgentView): vscode.MarkdownString {
   return m;
 }
 
-const SELECT_CMD = 'agentMonitor.tree.selectAgent';
+const SELECT_CMD = 'claudeAgentLens.tree.selectAgent';
 
 export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<TreeNode | undefined>();
@@ -127,7 +127,7 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
 /** Wires the provider + TreeView to the controller: model updates, badge/description, selection sync. */
 export function registerAgentTree(controller: MonitorController): vscode.Disposable {
   const provider = new AgentTreeProvider();
-  const view = vscode.window.createTreeView('agentMonitor.agents', { treeDataProvider: provider, showCollapseAll: true });
+  const view = vscode.window.createTreeView('claudeAgentLens.agents', { treeDataProvider: provider, showCollapseAll: true });
 
   const apply = (vm: ViewModel): void => {
     provider.update(vm);

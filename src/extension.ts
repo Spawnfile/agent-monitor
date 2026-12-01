@@ -1,4 +1,4 @@
-// Agent Monitor — extension entry point. Read-only: no network, no child processes except the Git collector.
+// Claude Agent Lens — extension entry point. Read-only: no network, no child processes except the Git collector.
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { MonitorController, type ControllerDeps } from './monitor/controller';
@@ -10,7 +10,7 @@ import { collectGit, commitDetail } from './git/collector';
 import { scenarios } from './mock/scenarios';
 import type { SessionInfo } from './shared/types';
 
-const CFG = 'agentMonitor';
+const CFG = 'claudeAgentLens';
 
 function settings(): { claudeConfigDir: string; commitLimit: number; pollMs: number } {
   const c = vscode.workspace.getConfiguration(CFG);
@@ -64,10 +64,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const showUntrusted = async (): Promise<void> => {
     controller.showIdle('untrusted');
     const pick = await vscode.window.showWarningMessage(
-      'Agent Monitor: live monitoring reads local Claude Code logs and is disabled in untrusted workspaces. Mock Mode still works.',
+      'Claude Agent Lens: live monitoring reads local Claude Code logs and is disabled in untrusted workspaces. Mock Mode still works.',
       'Open Mock Scenario', 'Manage Workspace Trust',
     );
-    if (pick === 'Open Mock Scenario') await vscode.commands.executeCommand('agentMonitor.openMock');
+    if (pick === 'Open Mock Scenario') await vscode.commands.executeCommand('claudeAgentLens.openMock');
     else if (pick === 'Manage Workspace Trust') await vscode.commands.executeCommand('workbench.trust.manage');
   };
 
@@ -75,14 +75,14 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!vscode.workspace.isTrusted) return showUntrusted();
     const roots = workspaceRoots();
     if (!roots.length) {
-      void vscode.window.showInformationMessage('Agent Monitor: open the folder (Git repository) you run Claude Code in, then select a session. Mock Mode works without a folder.');
+      void vscode.window.showInformationMessage('Claude Agent Lens: open the folder (Git repository) you run Claude Code in, then select a session. Mock Mode works without a folder.');
       return;
     }
     const root = claudeRoot(settings().claudeConfigDir);
     let sessions: SessionInfo[];
     try {
       sessions = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Window, title: 'Agent Monitor: looking for sessions' },
+        { location: vscode.ProgressLocation.Window, title: 'Claude Agent Lens: looking for sessions' },
         () => listSessions(root, roots),
       );
     } catch (e) {
@@ -90,14 +90,14 @@ export function activate(context: vscode.ExtensionContext): void {
       const msg = e instanceof LogAccessError
         ? e.message
         : `Cannot list Claude Code sessions under ${root} (${e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : 'error'}).`;
-      void vscode.window.showErrorMessage(`Agent Monitor: ${msg}`);
+      void vscode.window.showErrorMessage(`Claude Agent Lens: ${msg}`);
       if (controller.currentMode === 'none') controller.showIdle('error', msg);
       return;
     }
     if (!sessions.length) {
       void vscode.window.showInformationMessage(
-        `Agent Monitor: no Claude Code sessions found. Looked in ${path.join(root, 'projects')} ` +
-        `for sessions whose working directory is inside: ${roots.join(', ')}. Start Claude Code in this folder (or set agentMonitor.claudeConfigDir) and try again.`,
+        `Claude Agent Lens: no Claude Code sessions found. Looked in ${path.join(root, 'projects')} ` +
+        `for sessions whose working directory is inside: ${roots.join(', ')}. Start Claude Code in this folder (or set claudeAgentLens.claudeConfigDir) and try again.`,
       );
       return;
     }
@@ -110,7 +110,7 @@ export function activate(context: vscode.ExtensionContext): void {
       session: s,
     }));
     const pick = await vscode.window.showQuickPick(items, {
-      title: 'Agent Monitor: Select Live Session',
+      title: 'Claude Agent Lens: Select Live Session',
       placeHolder: 'Claude Code sessions for this workspace (most recent first)',
       matchOnDescription: true,
       matchOnDetail: true,
@@ -124,7 +124,7 @@ export function activate(context: vscode.ExtensionContext): void {
     type Item = vscode.QuickPickItem & { id: string };
     const items: Item[] = scenarios.map((s) => ({ label: s.label, description: s.id, detail: s.description, id: s.id }));
     const pick = await vscode.window.showQuickPick(items, {
-      title: 'Agent Monitor: Open Mock Scenario',
+      title: 'Claude Agent Lens: Open Mock Scenario',
       placeHolder: 'Synthetic scenario (no real logs, no Git, no Claude calls)',
       matchOnDescription: true,
     });
@@ -134,10 +134,10 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('agentMonitor.openDashboard', () => panel.show()),
-    vscode.commands.registerCommand('agentMonitor.selectSession', selectSession),
-    vscode.commands.registerCommand('agentMonitor.openMock', openMock),
-    vscode.commands.registerCommand('agentMonitor.refresh', () => controller.refresh()),
+    vscode.commands.registerCommand('claudeAgentLens.openDashboard', () => panel.show()),
+    vscode.commands.registerCommand('claudeAgentLens.selectSession', selectSession),
+    vscode.commands.registerCommand('claudeAgentLens.openMock', openMock),
+    vscode.commands.registerCommand('claudeAgentLens.refresh', () => controller.refresh()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration(CFG)) return;
       const s = settings();
