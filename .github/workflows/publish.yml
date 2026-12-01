@@ -2,7 +2,7 @@
 #
 # One-time setup in the Marketplace publisher management page → Trusted Publishing, add a policy with:
 #   Owner (GitHub org/user): Spawnfile
-#   Repository:              agent-monitor
+#   Repository:              claude-agent-lens
 #   Workflow file:           publish.yml
 #   Environment:             (leave empty)
 #

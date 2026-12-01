@@ -17,10 +17,10 @@ Updates arrive automatically through the Marketplace.
 ## 2. From a VSIX file (offline or pinned version)
 
 Download `claude-agent-lens-0.1.0.vsix` and `claude-agent-lens-0.1.0.vsix.sha256` from the
-[v0.1.0 release](https://github.com/Spawnfile/agent-monitor/releases/tag/v0.1.0), or use the GitHub CLI:
+[v0.1.0 release](https://github.com/Spawnfile/claude-agent-lens/releases/tag/v0.1.0), or use the GitHub CLI:
 
 ```sh
-gh release download v0.1.0 --repo Spawnfile/agent-monitor
+gh release download v0.1.0 --repo Spawnfile/claude-agent-lens
 ```
 
 **Linux**
@@ -67,8 +67,8 @@ Uninstalling removes the extension only; Claude Code and Git settings are untouc
 **Linux**
 
 ```sh
-git clone https://github.com/Spawnfile/agent-monitor.git
-cd agent-monitor
+git clone https://github.com/Spawnfile/claude-agent-lens.git
+cd claude-agent-lens
 npm ci
 npm test
 npm run package          # creates claude-agent-lens-0.1.0.vsix
@@ -78,8 +78,8 @@ sha256sum claude-agent-lens-0.1.0.vsix > claude-agent-lens-0.1.0.vsix.sha256
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/Spawnfile/agent-monitor.git
-cd agent-monitor
+git clone https://github.com/Spawnfile/claude-agent-lens.git
+cd claude-agent-lens
 npm ci
 npm test
 npm run package          # creates claude-agent-lens-0.1.0.vsix
