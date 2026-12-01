@@ -1,4 +1,22 @@
-# Claude Agent Lens
+<p align="center">
+  <img src="media/icon.png" alt="Claude Agent Lens icon" width="112" height="112">
+</p>
+
+<h1 align="center">Claude Agent Lens</h1>
+
+<p align="center">
+  See what every Claude Code agent is doing, right inside VS Code.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Spawnfile/claude-agent-lens/blob/main/CHANGELOG.md">Version 0.1.0</a>
+  &nbsp;&middot;&nbsp;
+  Developed by <a href="https://marketplace.visualstudio.com/publishers/AlperEkmekci">Alper Ekmekci</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/Spawnfile/claude-agent-lens/blob/main/LICENSE">MIT License</a>
+</p>
+
+<hr>
 
 **Why use it:** when Claude Code runs several subagents in parallel, the terminal only shows a stream of text. It is hard to tell which agent is doing what, where one got stuck, or which change came from whom. Claude Agent Lens puts it on one screen inside VS Code: which agents are running, what each one is doing right now, which command failed, and which agent made which commit in which worktree. You keep control after handing work to AI, trust what it did based on evidence rather than guesswork, and find the cause quickly when something goes wrong, all without the monitor touching anything.
 
