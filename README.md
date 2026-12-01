@@ -42,7 +42,7 @@ It only reads the logs Claude Code already writes. Nothing leaves your machine, 
 2. Open your Git repository and click the Claude Agent Lens icon in the Activity Bar.
 3. Run `claude` in the terminal, then choose **Select Live Session**.
 
-Works on Linux and Windows. See [INSTALL.md](INSTALL.md) for other install options and [docs/VALIDATION.md](docs/VALIDATION.md) for known limitations.
+Works on Linux and Windows. Other install options: [INSTALL.md](INSTALL.md).
 
 ## License
 
