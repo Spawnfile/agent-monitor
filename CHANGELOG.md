@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Shorter Marketplace README with badges, quick links and a note on Git worktree workflows.
+- Repository renamed to `Spawnfile/claude-agent-lens`; links updated.
+
 ## 0.1.0 — 2026-12-01
 
 First Marketplace release (MVP) as **Claude Agent Lens** (developed under the working name "Agent Monitor";

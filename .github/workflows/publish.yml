@@ -6,19 +6,23 @@
 #   Workflow file:           publish.yml
 #   Environment:             (leave empty)
 #
-# `--oidc` is supported by the pinned devDependency @vscode/vsce 4.1.1 (`npx vsce publish --help`).
-# Release: bump `version` in package.json, add a CHANGELOG entry, push a tag `v<version>`.
+# Release flow: bump `version` in package.json, add a CHANGELOG entry, push to main.
+# The job publishes only when that version is not on the Marketplace yet; otherwise it does nothing.
+# It then creates the GitHub release v<version> with the VSIX and its SHA-256.
 name: Publish
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 permissions:
-  contents: read
-  id-token: write
+  contents: write   # create the GitHub release
+  id-token: write   # Marketplace Trusted Publishing (OIDC)
 
 jobs:
   publish:
@@ -30,7 +34,40 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx tsc --noEmit -p .
-      - run: npx vitest run
-      - run: node scripts/build.mjs --production
-      - run: npx @vscode/vsce publish --oidc --no-dependencies
+
+      - name: Check whether this version is already on the Marketplace
+        id: check
+        run: |
+          local_version=$(node -p "require('./package.json').version")
+          ext_id=$(node -p "const p=require('./package.json'); p.publisher + '.' + p.name")
+          published=$(npx vsce show "$ext_id" --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log((JSON.parse(s).versions||[]).map(v=>v.version).join(" "))}catch{console.log("")}})')
+          echo "version=$local_version" >> "$GITHUB_OUTPUT"
+          if [[ " $published " == *" $local_version "* ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Version $local_version is already published; nothing to do."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Publishing new version $local_version (Marketplace has: ${published:-none})."
+          fi
+
+      - if: steps.check.outputs.publish == 'true'
+        run: npx tsc --noEmit -p .
+      - if: steps.check.outputs.publish == 'true'
+        run: npx vitest run
+      - name: Package
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          npm run package
+          sha256sum "claude-agent-lens-${{ steps.check.outputs.version }}.vsix" > "claude-agent-lens-${{ steps.check.outputs.version }}.vsix.sha256"
+      - name: Publish to the VS Code Marketplace
+        if: steps.check.outputs.publish == 'true'
+        run: npx vsce publish --oidc --packagePath "claude-agent-lens-${{ steps.check.outputs.version }}.vsix"
+      - name: Create GitHub release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.check.outputs.version }}
+          gh release create "v$v" "claude-agent-lens-$v.vsix" "claude-agent-lens-$v.vsix.sha256" \
+            --target "$GITHUB_SHA" --title "Claude Agent Lens $v" \
+            --notes "Published to the VS Code Marketplace. SHA-256: \`$(cut -d' ' -f1 claude-agent-lens-$v.vsix.sha256)\`"

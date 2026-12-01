@@ -2,7 +2,7 @@
   "name": "claude-agent-lens",
   "displayName": "Claude Agent Lens",
   "description": "Read-only, local monitor for Claude Code CLI sessions, subagents, tool activity and Git worktrees.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "AlperEkmekci",
   "private": true,
   "license": "MIT",
@@ -163,7 +163,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "preview": "node scripts/build.mjs && node scripts/preview.mjs",
-    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.1.0.vsix",
+    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.1.1.vsix",
     "mock-models": "node scripts/mock-models.mjs"
   },
   "devDependencies": {
