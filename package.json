@@ -1,0 +1,145 @@
+{
+  "name": "agent-monitor",
+  "displayName": "Agent Monitor",
+  "description": "Read-only, local monitor for Claude Code CLI sessions, subagents, tool activity and Git worktrees.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Spawnfile/agent-monitor.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Live monitoring is disabled in untrusted workspaces; Mock Mode still works."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentMonitor",
+          "title": "Agent Monitor",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentMonitor": [
+        {
+          "id": "agentMonitor.agents",
+          "name": "Agents"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "agentMonitor.agents",
+        "contents": "No session selected.\n[Select Live Session](command:agentMonitor.selectSession)\n[Open Mock Scenario](command:agentMonitor.openMock)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "agentMonitor.openDashboard",
+        "title": "Open Dashboard",
+        "category": "Agent Monitor",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "agentMonitor.selectSession",
+        "title": "Select Live Session",
+        "category": "Agent Monitor",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "agentMonitor.openMock",
+        "title": "Open Mock Scenario",
+        "category": "Agent Monitor",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "agentMonitor.refresh",
+        "title": "Refresh",
+        "category": "Agent Monitor",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "agentMonitor.openDashboard",
+          "when": "view == agentMonitor.agents",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentMonitor.selectSession",
+          "when": "view == agentMonitor.agents",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agentMonitor.openMock",
+          "when": "view == agentMonitor.agents",
+          "group": "navigation@3"
+        },
+        {
+          "command": "agentMonitor.refresh",
+          "when": "view == agentMonitor.agents",
+          "group": "navigation@4"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Monitor",
+      "properties": {
+        "agentMonitor.claudeConfigDir": {
+          "type": "string",
+          "default": "",
+          "description": "Override Claude Code config dir (default: CLAUDE_CONFIG_DIR or ~/.claude)."
+        },
+        "agentMonitor.commitLimit": {
+          "type": "number",
+          "default": 100,
+          "minimum": 10,
+          "maximum": 2000,
+          "description": "Commits shown in the graph."
+        },
+        "agentMonitor.pollIntervalMs": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 500,
+          "description": "Fallback polling interval for session logs."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "node scripts/build.mjs && node scripts/preview.mjs",
+    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o agent-monitor-0.1.0.vsix",
+    "mock-models": "node scripts/mock-models.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

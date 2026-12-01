@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.vsix
+*.vsix.sha256
+.vscode-test/
+preview/
+.vitest/
+
+# internal planning doc, kept local only
+AGENT-MONITOR-SPEC.md

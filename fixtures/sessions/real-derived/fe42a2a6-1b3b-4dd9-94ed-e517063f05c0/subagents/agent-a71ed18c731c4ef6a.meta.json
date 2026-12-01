@@ -1,0 +1,13 @@
+{
+  "agentType": "general-purpose",
+  "description": "Clean worktree probe",
+  "toolUseId": "toolu_01PjeqJgqpukHVUDVDiEZaGg",
+  "spawnDepth": 1,
+  "requestShape": "foreground",
+  "requestNonInteractive": true,
+  "finished": true,
+  "pickedEffortModel": "claude-haiku-5-5",
+  "worktreeCleanlyRemoved": true,
+  "model": "claude-haiku-5-5",
+  "modelNotNamed": true
+}

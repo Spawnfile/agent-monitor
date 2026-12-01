@@ -1,0 +1,195 @@
+// DEV ONLY: builds a static browser preview of the webview fed with MOCK ViewModels.
+//   node scripts/preview.mjs            → preview/index.html?scenario=<id>&theme=dark|light
+//   node scripts/preview.mjs --no-build → skip scripts/build.mjs (used by screenshots.mjs after one build)
+// No server: the page is opened from file://. Uses the same webviewHtml() + webview bundle as the extension.
+import * as esbuild from 'esbuild';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, 'preview');
+process.chdir(root);
+
+if (!process.argv.includes('--no-build')) {
+  const r = spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
+  // The preview bundles webview/main.ts itself; a failing extension-host build must not block it.
+  if (r.status !== 0) console.warn('[preview] scripts/build.mjs failed (see above); continuing with the webview sources directly.');
+}
+
+// Do not wipe preview/: preview/models/*.json is written by the integration pipeline.
+mkdirSync(out, { recursive: true });
+
+// Real-pipeline ViewModels (preview/models/<name>.json) become small data scripts loaded on demand by the
+// shim (file:// pages cannot fetch). They are not embedded in the bundle, so huge models stay cheap.
+const modelsDir = join(out, 'models');
+const dataDir = join(out, 'models-data');
+mkdirSync(dataDir, { recursive: true });
+const pipelineModels = [];
+if (existsSync(modelsDir)) {
+  for (const f of readdirSync(modelsDir).filter((n) => n.endsWith('.json')).sort()) {
+    const name = f.replace(/\.json$/, '');
+    const text = readFileSync(join(modelsDir, f), 'utf8');
+    try { JSON.parse(text); } catch (e) { console.warn(`[preview] skipping ${f}: ${e.message}`); continue; }
+    writeFileSync(join(dataDir, `${name}.js`), `(window.__AM_PIPELINE__ = window.__AM_PIPELINE__ || {})[${JSON.stringify(name)}] = JSON.parse(${JSON.stringify(text)});\n`);
+    pipelineModels.push(name);
+  }
+}
+
+// Shim for acquireVsCodeApi: plays the extension host, speaking the real protocol:
+// model (activities: []) → activities reset + row batches → activityDetail / commitDetail / loadMoreCommits on request.
+const shim = `
+import { scenarios, commitDetailText, lighten, stressScenario } from './scripts/sample-model.ts';
+const params = new URLSearchParams(location.search);
+const nonce = document.currentScript && document.currentScript.nonce;
+const BATCH = 500;
+window.__amPreview = { scenario: null, posted: [], t: {} };
+
+function loadPipeline(name) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.nonce = nonce;
+    el.src = 'models-data/' + encodeURIComponent(name) + '.js';
+    el.onload = () => (window.__AM_PIPELINE__ && window.__AM_PIPELINE__[name]) ? resolve(window.__AM_PIPELINE__[name]) : reject(new Error('empty'));
+    el.onerror = () => reject(new Error('missing preview/models/' + name + '.json'));
+    document.head.appendChild(el);
+  });
+}
+
+let scn, model, rows, state;
+export const ready = (async () => {
+  const name = params.get('model');
+  const t0 = performance.now();
+  if (name) {
+    try {
+      const data = await loadPipeline(name);
+      const vm = data.model ?? data;
+      const lit = lighten(vm.activities ?? []);
+      scn = { id: 'model:' + name, theme: 'dark', model: { ...vm, activities: lit.rows }, ui: data.ui ?? {}, detail: (id) => lit.details.get(id) };
+    } catch (e) {
+      if (name !== 'stress-20k') throw e;
+      scn = stressScenario(Number(params.get('n') ?? 20000)); // fallback when the host-generated file is absent
+    }
+  } else if (params.get('scenario') === 'stress-20k') {
+    scn = stressScenario(Number(params.get('n') ?? 20000));
+  } else {
+    scn = scenarios.find((s) => s.id === params.get('scenario')) ?? scenarios[0];
+  }
+  window.__amPreview.t.load = performance.now() - t0;
+  window.__amPreview.scenario = scn.id;
+  rows = scn.model.activities;
+  model = { ...structuredClone({ ...scn.model, activities: [] }) };
+  const theme = params.get('theme') === 'light' || params.get('theme') === 'dark' ? params.get('theme') : scn.theme;
+  document.body.classList.add(theme === 'light' ? 'vscode-light' : 'vscode-dark');
+  document.title = 'Agent Monitor preview: ' + scn.id + ' (mock data)';
+  state = { v: 1, ...scn.ui };
+  // Optional UI presets via query: agent=<agentId|root> tab= pane= commit=<sha prefix> wt=<path> open=1 follow=1
+  const qa = params.get('agent');
+  if (qa) {
+    const a = model.agents.find((x) => (qa === 'root' ? x.agentId === null : x.agentId === qa || x.key === qa));
+    if (a) state.selectedAgent = a.key;
+  }
+  if (params.get('tab')) state.tab = params.get('tab');
+  if (params.get('pane')) state.pane = params.get('pane');
+  if (params.get('commit')) state.selectedCommit = model.git.commits.find((c) => c.sha.startsWith(params.get('commit')))?.sha ?? null;
+  if (params.get('wt')) state.selectedWorktree = params.get('wt');
+  if (params.get('open') === '1') state.detailsOpen = true;
+  if (params.get('follow') === '1') state.follow = true;
+})();
+
+const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: msg }));
+const send = (msg, delay = 0) => setTimeout(() => dispatch(msg), delay);
+const EPOCH = 1;
+function sendAll() {
+  window.__amPreview.t.post = performance.now();
+  dispatch({ type: 'model', model });
+  dispatch({ type: 'activities', epoch: EPOCH, reset: true, rows: rows.slice(0, BATCH), total: rows.length });
+  for (let i = BATCH; i < rows.length; i += BATCH) {
+    dispatch({ type: 'activities', epoch: EPOCH, reset: false, rows: rows.slice(i, i + BATCH), total: rows.length });
+  }
+  window.__amPreview.t.posted = performance.now();
+}
+// Test hook: deliver a delta exactly as the host would.
+window.__amPreview.delta = (newRows, reset = false) => dispatch({ type: 'activities', epoch: EPOCH, reset, rows: newRows, total: rows.length + newRows.length });
+
+window.acquireVsCodeApi = () => ({
+  getState: () => state,
+  setState: (s) => { state = s; },
+  postMessage: (msg) => {
+    window.__amPreview.posted.push(msg);
+    if (msg.type === 'ready') setTimeout(sendAll, 0);
+    else if (msg.type === 'refresh') send({ type: 'model', model });
+    else if (msg.type === 'commitDetail') send({ type: 'commitDetail', sha: msg.sha, text: commitDetailText(msg.sha, model) });
+    else if (msg.type === 'activityDetail') {
+      const d = scn.detail && scn.detail(msg.id);
+      send({ type: 'activityDetail', id: msg.id, command: d && d.command, result: d ? d.result : null, error: d ? d.error : 'Output not found for this activity (preview).' }, 30);
+    } else if (msg.type === 'loadMoreCommits') {
+      // Preview: append a stub for every parent beyond the horizon, then report the history as complete.
+      const have = new Set(model.git.commits.map((c) => c.sha));
+      const older = [];
+      for (const c of model.git.commits) for (const p of c.parents) if (!have.has(p)) { have.add(p); older.push({ sha: p, parents: [], subject: 'Older commit (loaded on request, preview)', refs: [], worktreeHeads: [], attributions: [] }); }
+      model = { ...model, git: { ...model.git, commits: [...model.git.commits, ...older], truncated: false, limit: model.git.limit + 100 } };
+      send({ type: 'model', model }, 200);
+    } else if (msg.type === 'replay' && model.replay) {
+      const r = model.replay;
+      if (msg.action === 'play') r.playing = true;
+      if (msg.action === 'pause') r.playing = false;
+      if (msg.action === 'step') r.t = Math.min(r.end, r.t + 60000);
+      if (msg.action === 'reset') { r.t = 0; r.playing = false; }
+      if (msg.action === 'speed') r.speed = Number(msg.value);
+      if (msg.action === 'scenario') r.scenario = String(msg.value);
+      send({ type: 'model', model: { ...model } });
+    }
+  },
+});
+`;
+
+await esbuild.build({
+  // main.ts runs only after the shim has loaded its data, exactly once.
+  stdin: { contents: `import { ready } from './__shim__';\nready.then(() => import('./webview/main.ts'));\n`, resolveDir: root, sourcefile: 'preview-entry.ts', loader: 'ts' },
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  outfile: join(out, 'preview.js'),
+  logLevel: 'warning',
+  plugins: [{
+    name: 'shim',
+    setup(b) {
+      b.onResolve({ filter: /^\.\/__shim__$/ }, () => ({ path: 'shim', namespace: 'shim' }));
+      b.onLoad({ filter: /.*/, namespace: 'shim' }, () => ({ contents: shim, loader: 'js', resolveDir: root }));
+    },
+  }],
+});
+
+cpSync(join(root, 'webview', 'styles.css'), join(out, 'webview.css')); // same file build.mjs copies to dist/webview.css
+cpSync(join(root, 'scripts', 'preview-theme.css'), join(out, 'preview-theme.css'));
+
+// Render the HTML with the real webviewHtml().
+const tmp = join(out, '.webviewHtml.mjs');
+await esbuild.build({ entryPoints: [join(root, 'src/ui/webviewHtml.ts')], bundle: true, format: 'esm', platform: 'node', outfile: tmp, logLevel: 'warning' });
+const { webviewHtml } = await import(pathToFileURL(tmp).href);
+rmSync(tmp);
+const nonce = 'previewNonce0123456789';
+writeFileSync(join(out, 'index.html'), webviewHtml({
+  scriptUri: 'preview.js',
+  styleUri: 'preview-theme.css',
+  extraStyleUris: ['webview.css'],
+  cspSource: "'self' file:",
+  nonce,
+}));
+
+// Plain index of scenarios (no script).
+const scnTmp = join(out, '.scn.mjs');
+await esbuild.build({ entryPoints: [join(root, 'scripts/sample-model.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: scnTmp, logLevel: 'warning' });
+const { scenarios } = await import(pathToFileURL(scnTmp).href);
+rmSync(scnTmp);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+writeFileSync(join(out, 'scenarios.html'), `<!DOCTYPE html><meta charset="utf-8"><title>Agent Monitor preview scenarios (mock data)</title>
+<h1>Agent Monitor preview: mock scenarios</h1><p>All data is synthetic.</p><ul>
+${pipelineModels.map((n) => `<li><a href="index.html?model=${esc(n)}&amp;theme=dark">Pipeline model: ${esc(n)}</a> (<a href="index.html?model=${esc(n)}&amp;theme=light">light</a>)</li>`).join('\n')}
+${scenarios.map((s) => `<li><a href="index.html?scenario=${esc(s.id)}&amp;theme=dark">${esc(s.label)}</a> (<a href="index.html?scenario=${esc(s.id)}&amp;theme=light">light</a>)</li>`).join('\n')}
+</ul>`);
+
+console.log(`Preview written: ${pathToFileURL(join(out, 'scenarios.html')).href}`);

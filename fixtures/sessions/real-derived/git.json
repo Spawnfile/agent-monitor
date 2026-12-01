@@ -1,0 +1,26 @@
+{
+  "note": "Captured 2026-12-01 from throwaway repo; absolute repo path mapped to /mock/repo. 'afterRun2' = state after both runs. 'duringRun2' = one poll snapshot while the isolation=worktree agent of session fe42a2a6 was running (its worktree was auto-removed afterwards because it had no changes).",
+  "worktreeListPorcelain": {
+    "afterRun2": "worktree /mock/repo\nHEAD dbcc92230252ebd9f3454d07e50886d6ef2a1489\nbranch refs/heads/main\n\nworktree /mock/repo/.claude/worktrees/agent-a3146c4ac3da65369\nHEAD 213fd96b26c3ed1d660e676051b7121417956ebc\nbranch refs/heads/worktree-agent-a3146c4ac3da65369\n\n",
+    "duringRun2": "worktree /mock/repo\nHEAD dbcc92230252ebd9f3454d07e50886d6ef2a1489\nbranch refs/heads/main\n\nworktree /mock/repo/.claude/worktrees/agent-a3146c4ac3da65369\nHEAD 213fd96b26c3ed1d660e676051b7121417956ebc\nbranch refs/heads/worktree-agent-a3146c4ac3da65369\n\nworktree /mock/repo/.claude/worktrees/agent-a71ed18c731c4ef6a\nHEAD dbcc92230252ebd9f3454d07e50886d6ef2a1489\nbranch refs/heads/worktree-agent-a71ed18c731c4ef6a\nlocked claude agent agent-a71ed18c731c4ef6a (pid 21686 start 74355)\n\n"
+  },
+  "branches": [
+    "refs/heads/main dbcc92230252ebd9f3454d07e50886d6ef2a1489",
+    "refs/heads/worktree-agent-a3146c4ac3da65369 213fd96b26c3ed1d660e676051b7121417956ebc"
+  ],
+  "logAll": [
+    {
+      "hash": "213fd96b26c3ed1d660e676051b7121417956ebc",
+      "parents": [
+        "dbcc92230252ebd9f3454d07e50886d6ef2a1489"
+      ],
+      "subject": "mock: feature a"
+    },
+    {
+      "hash": "dbcc92230252ebd9f3454d07e50886d6ef2a1489",
+      "parents": [],
+      "subject": "init"
+    }
+  ],
+  "logAllRaw": "213fd96b26c3ed1d660e676051b7121417956ebc dbcc92230252ebd9f3454d07e50886d6ef2a1489 mock: feature a\ndbcc92230252ebd9f3454d07e50886d6ef2a1489  init\n"
+}

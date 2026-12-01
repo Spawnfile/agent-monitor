@@ -1,0 +1,14 @@
+{
+  "agentType": "general-purpose",
+  "isBuiltIn": true,
+  "description": "Run echo nested command",
+  "toolUseId": "toolu_014ajQxDuUm6Yu6AaXmNhqdX",
+  "parentAgentId": "ae9661c4e4daaef53",
+  "spawnDepth": 2,
+  "requestShape": "foreground",
+  "requestNonInteractive": true,
+  "model": "claude-haiku-5-5",
+  "modelNotNamed": true,
+  "pickedEffortModel": "claude-haiku-5-5",
+  "finished": true
+}

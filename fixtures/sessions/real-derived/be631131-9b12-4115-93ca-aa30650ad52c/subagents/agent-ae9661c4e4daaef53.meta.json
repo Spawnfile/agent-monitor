@@ -1,0 +1,13 @@
+{
+  "agentType": "general-purpose",
+  "isBuiltIn": true,
+  "description": "Nested subagent probe",
+  "toolUseId": "toolu_017XhMYShUZ72naPBrL3aRBa",
+  "spawnDepth": 1,
+  "requestShape": "foreground",
+  "requestNonInteractive": true,
+  "model": "claude-haiku-5-5",
+  "modelNotNamed": true,
+  "pickedEffortModel": "claude-haiku-5-5",
+  "finished": true
+}
