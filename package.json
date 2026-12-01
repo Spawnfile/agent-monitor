@@ -2,7 +2,7 @@
   "name": "claude-agent-lens",
   "displayName": "Claude Agent Lens",
   "description": "Read-only, local monitor for Claude Code CLI sessions, subagents, tool activity and Git worktrees.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "AlperEkmekci",
   "private": true,
   "license": "MIT",
@@ -73,14 +73,14 @@
       "claudeAgentLens": [
         {
           "id": "claudeAgentLens.agents",
-          "name": "Agents"
+          "name": "Sessions"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "claudeAgentLens.agents",
-        "contents": "No session selected.\n[Select Live Session](command:claudeAgentLens.selectSession)\n[Open Mock Scenario](command:claudeAgentLens.openMock)"
+        "contents": "No Claude Code session found yet. Start `claude` in a terminal and it will appear here automatically.\n[Select Live Session](command:claudeAgentLens.selectSession)\n[Open Mock Scenario](command:claudeAgentLens.openMock)"
       }
     ],
     "commands": [
@@ -103,6 +103,18 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "claudeAgentLens.back",
+        "title": "Back to Sessions",
+        "category": "Claude Agent Lens",
+        "icon": "$(arrow-left)"
+      },
+      {
+        "command": "claudeAgentLens.showAgents",
+        "title": "Show Agents of Open Session",
+        "category": "Claude Agent Lens",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
         "command": "claudeAgentLens.refresh",
         "title": "Refresh",
         "category": "Claude Agent Lens",
@@ -110,7 +122,27 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "claudeAgentLens.back",
+          "when": "claudeAgentLens.screen == agents"
+        },
+        {
+          "command": "claudeAgentLens.showAgents",
+          "when": "claudeAgentLens.screen == sessions"
+        }
+      ],
       "view/title": [
+        {
+          "command": "claudeAgentLens.back",
+          "when": "view == claudeAgentLens.agents && claudeAgentLens.screen == agents",
+          "group": "navigation@0"
+        },
+        {
+          "command": "claudeAgentLens.showAgents",
+          "when": "view == claudeAgentLens.agents && claudeAgentLens.screen == sessions",
+          "group": "navigation@0"
+        },
         {
           "command": "claudeAgentLens.openDashboard",
           "when": "view == claudeAgentLens.agents",
@@ -141,6 +173,11 @@
           "default": "",
           "description": "Override Claude Code config dir (default: CLAUDE_CONFIG_DIR or ~/.claude)."
         },
+        "claudeAgentLens.autoFollow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically show the newest Claude Code session of this workspace and switch when a new one starts (e.g. `claude` run in a terminal). A manual \"Select Live Session\" pick or Mock Mode pauses it."
+        },
         "claudeAgentLens.commitLimit": {
           "type": "number",
           "default": 100,
@@ -163,7 +200,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "preview": "node scripts/build.mjs && node scripts/preview.mjs",
-    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.1.1.vsix",
+    "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.1.2.vsix",
     "mock-models": "node scripts/mock-models.mjs"
   },
   "devDependencies": {

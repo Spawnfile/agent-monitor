@@ -19,6 +19,7 @@ export interface UiState {
   filters: { category: string; status: string; q: string };
   rowLimit: number;
   detailsOpen: boolean;
+  sessionInfoOpen: boolean;
   /** identity of the data source the selection belongs to: mode | session | replay scenario */
   ident?: string;
 }
@@ -36,6 +37,7 @@ export const DEFAULT_UI: UiState = {
   filters: { category: 'all', status: 'all', q: '' },
   rowLimit: 400,
   detailsOpen: false,
+  sessionInfoOpen: false,
 };
 
 export interface Ctx {

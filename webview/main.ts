@@ -6,6 +6,8 @@ import { type Ctx, type UiState, type Pane, DEFAULT_UI, emptyNote } from './rend
 import { renderAgentTree, renderDetails } from './render/agents';
 import { renderActivity, patchActivity, fillDeferred, resetRowCaches, CATEGORIES, STATES } from './render/activity';
 import { ActivityStore, DetailCache } from './render/store';
+import { renderGlance } from './render/glance';
+import { InteractionGuard, graftAround, keepableActive } from './render/preserve';
 import { renderGit } from './render/git';
 
 interface VsCodeApi {
@@ -190,7 +192,7 @@ function renderReplay(m: ViewModel): HTMLElement | null {
 const STATE_COPY: Record<Exclude<ViewModel['state'], 'ok'>, { title: string; body: string; kind: 'info' | 'warning' }> = {
   loading: { title: 'Loading session…', body: 'Reading the session log. Large logs are read incrementally.', kind: 'info' },
   empty: { title: 'This session has no events yet', body: 'The log exists but contains no agent activity. The view updates as Claude Code appends to it.', kind: 'info' },
-  'no-session': { title: 'No session selected', body: 'Run “Claude Agent Lens: Select Live Session” to pick a Claude Code session for this workspace, or “Claude Agent Lens: Open Mock Scenario” to explore with synthetic data.', kind: 'info' },
+  'no-session': { title: 'No session selected', body: 'Start `claude` in a terminal in this workspace folder and its session will appear here automatically. You can also run “Claude Agent Lens: Select Live Session” to pick one, or “Claude Agent Lens: Open Mock Scenario” to explore with synthetic data.', kind: 'info' },
   untrusted: { title: 'Live monitoring is off in untrusted workspaces', body: 'Claude Agent Lens reads local Claude Code logs only in trusted workspaces. Trust this workspace to enable it; Mock Mode works without trust.', kind: 'warning' },
   error: { title: 'Could not load the session', body: 'The session log could not be read. Refresh to retry.', kind: 'warning' },
 };
@@ -232,6 +234,7 @@ function renderApp(m: ViewModel): HTMLElement {
     renderMockBanner(m),
     renderTopBar(ok ? ctx : null, m),
     renderReplay(m),
+    ok ? renderGlance(ctx) : null,
     paneTabs(),
     layout);
 }
@@ -294,12 +297,29 @@ function treeSignature(): string {
   return s;
 }
 
+// Full renders wait while the user presses a pointer or has text selected (capped, so a forgotten selection
+// does not freeze the view).
+const BUSY_CAP_MS = 15_000;
+let busySince = 0;
+let busyTimer: ReturnType<typeof setTimeout> | undefined;
+const guard = new InteractionGuard(() => document.getElementById('app'), () => { if (busySince) schedule(); });
+
 function render(): void {
   frame = 0;
-  const scope = pendingScope;
-  pendingScope = 'activity';
   const root = document.getElementById('app');
   if (!root || !model) return;
+  if (guard.isBusy()) {
+    const now = Date.now();
+    if (!busySince) busySince = now;
+    if (now - busySince < BUSY_CAP_MS) {
+      if (busyTimer === undefined) busyTimer = setTimeout(() => { busyTimer = undefined; schedule(); }, BUSY_CAP_MS - (now - busySince) + 10);
+      return; // pendingScope is kept; the guard re-schedules when the user lets go
+    }
+  }
+  busySince = 0;
+  if (busyTimer !== undefined) { clearTimeout(busyTimer); busyTimer = undefined; }
+  const scope = pendingScope;
+  pendingScope = 'activity';
   const t0 = performance.now();
   const restore = saveView(root);
   const area = root.querySelector('.area-activity');
@@ -325,7 +345,10 @@ function render(): void {
       if (ui.follow) root.querySelectorAll<HTMLElement>('[data-scroll="timeline"], [data-scroll="terminal"]').forEach((el) => { el.scrollTop = el.scrollHeight; });
     } else restore();
   } else {
-    root.replaceChildren(renderApp(model));
+    const holder = document.createElement('div');
+    holder.append(renderApp(model));
+    // A focused dropdown / search box survives the rebuild (stays open, keeps the caret and IME state).
+    if (!graftAround(root, keepableActive(), holder)) root.replaceChildren(...holder.childNodes);
     lastTreeSig = treeSignature();
     fresh = new Set(); // the arrival highlight plays once
     restore();

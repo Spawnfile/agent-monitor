@@ -3,6 +3,8 @@
 import type { AgentView } from '../../src/shared/types';
 import { h, icon, cls, fmtTime, fmtDateTime, midText } from './dom';
 import { type Ctx, agentName, agentLabel, shortAgentId, statusTag, toolStateTag, sectionHead, emptyNote } from './ctx';
+import { wtPill } from './glance';
+import { agentGlance, agentGlanceText } from '../../src/shared/glance';
 
 function byFirstTs(a: AgentView, b: AgentView): number {
   return (a.firstTs ?? '').localeCompare(b.firstTs ?? '') || a.key.localeCompare(b.key);
@@ -63,7 +65,6 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
         }, icon(isCollapsed ? 'chevron-right' : 'chevron-down'))
       : h('span', { class: 'tree-toggle-spacer', 'aria-hidden': 'true' });
 
-    const branches = [...new Set(a.worktreePaths.map((p) => branchOf(ctx, p)))];
     const now = latest.get(a.key);
     const nowLine = now
       ? h('span', { class: 'tree-now' },
@@ -86,7 +87,7 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
       statusTag(a.status),
       h('span', { class: 'agent-name' }, agentName(a)),
       a.agentId ? h('span', { class: 'agent-id mono' }, shortAgentId(a.agentId)) : null,
-      branches.map((b) => h('span', { class: 'wt-badge', title: `Branch ${b}\nWorks in ${a.worktreePaths.join(', ')}` }, icon('branch'), midText(b, { tail: 8, title: false }))),
+      a.worktreePaths.map((p) => wtPill(ctx, p)),
       h('span', { class: 'tree-meta' },
         a.errorCount ? h('span', { class: 'err-count' }, `${a.errorCount} error${a.errorCount === 1 ? '' : 's'}`) : null,
         a.lastTs ? h('span', { class: 'tree-time', title: `Last activity ${fmtDateTime(a.lastTs)}` }, fmtTime(a.lastTs)) : null)),
@@ -129,7 +130,7 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
   }, `All agents (${agents.length})`);
 
   return h('section', { class: 'panel panel-agents', 'aria-label': 'Agents' },
-    sectionHead('Agents'),
+    sectionHead('Agents', agents.length ? h('span', { class: 'section-meta' }, agentGlanceText(agentGlance(agents))) : null),
     h('div', { class: 'tree-scroll', 'data-scroll': 'tree', 'data-rove': 'tree' },
       agents.length ? [h('div', { class: 'tree-all-row' }, all), tree] : emptyNote('No agents yet', 'Agents appear here as soon as the session log mentions them.')));
 }
@@ -153,14 +154,15 @@ export function renderDetails(ctx: Ctx): HTMLElement {
     const m = ctx.model;
     const d = m.diagnostics;
     const ignored = Object.entries(d.ignoredTypes).map(([k, v]) => `${k} (${v})`).join(', ');
-    return h('section', { class: 'panel panel-details', 'aria-label': 'Session info' },
-      h('details', { class: 'disclosure' },
+    const info = h('details', { class: 'disclosure', open: ctx.ui.sessionInfoOpen },
         h('summary', { 'data-focus': 'session-info' }, 'Session info'),
         h('dl', { class: 'kv' },
           row('Session ID', m.session ? h('span', { class: 'mono sel' }, m.session.sessionId) : 'none'),
           row('Folder', m.session?.cwd ? midText(m.session.cwd, { cls: 'mono sel' }) : null),
           row('Log lines', `${d.records} read, ${d.malformed} unreadable, ${d.duplicates} duplicates`),
-          row('Skipped types', ignored || null))));
+          row('Skipped types', ignored || null)));
+    info.addEventListener('toggle', () => { if (info.open !== ctx.ui.sessionInfoOpen) ctx.update({ sessionInfoOpen: info.open }); });
+    return h('section', { class: 'panel panel-details', 'aria-label': 'Session info' }, info);
   }
   const parent = a.parentKey ? ctx.agents.get(a.parentKey) : undefined;
   const details = h('details', { class: 'disclosure', open: ctx.ui.detailsOpen },
@@ -175,7 +177,7 @@ export function renderDetails(ctx: Ctx): HTMLElement {
             a.parentResolved ? null : h('span', { class: 'kv-warn' }, ' (likely; not confirmed by a launch record)'))
         : h('span', { class: 'kv-warn' }, 'Not found in this session')),
       row('Where', a.worktreePaths.length
-        ? h('ul', { class: 'kv-list' }, a.worktreePaths.map((p) => h('li', { class: 'where' }, h('span', { class: 'wt-badge', title: branchOf(ctx, p) }, icon('branch'), midText(branchOf(ctx, p), { tail: 8, title: false })), midText(p, { cls: 'mono sel' }))))
+        ? h('ul', { class: 'kv-list' }, a.worktreePaths.map((p) => h('li', { class: 'where' }, wtPill(ctx, p), midText(p, { cls: 'mono sel' }))))
         : a.cwds.length ? h('ul', { class: 'kv-list' }, a.cwds.map((c) => h('li', null, midText(c, { cls: 'mono sel' })))) : null),
       row('Model', a.model)));
   details.addEventListener('toggle', () => { if (details.open !== ctx.ui.detailsOpen) ctx.update({ detailsOpen: details.open }); });

@@ -1,6 +1,7 @@
 // SVG commit graph. Lanes/edges come from the shared pure layout; this file only draws.
 // The SVG is decorative (aria-hidden); each commit is an accessible HTML button row beside it.
 import { layoutGraph, type GraphLayout } from '../src/shared/graphLayout';
+import { shortWorktreeLabel } from '../src/shared/glance';
 import type { CommitView, Confidence } from '../src/shared/types';
 import { h, s, cls, shortSha, fmtDateTime, shortPath, midText } from './render/dom';
 
@@ -22,6 +23,10 @@ export interface GraphOptions {
   /** visible tail length for agentLabel (keeps the short id when truncated) */
   agentTail?: (key: string) => number;
   onSelect: (sha: string) => void;
+  /** worktrees a commit belongs to (ahead of main or HEAD): colour slot + name, for the row markers */
+  commitWorktrees?: (sha: string) => { color: number; name: string }[];
+  /** commits ahead of main in the selected worktree (row highlight) */
+  worktreeShas?: Set<string>;
   /** present when older history can be requested */
   onLoadMore?: () => void;
   loadingMore?: boolean;
@@ -119,7 +124,7 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     const isWtHead = c.sha === o.worktreeHead;
     // At most one chip + "+N" so the subject always keeps its space; the full list is in the title.
     const refItems = c.refs.map((ref) => ({
-      text: ref.replace(/^HEAD -> /, '').replace(/^tag: /, ''),
+      text: shortWorktreeLabel(ref.replace(/^HEAD -> /, '').replace(/^tag: /, '')),
       head: ref.startsWith('HEAD -> ') || ref === 'HEAD',
       tag: ref.startsWith('tag: '),
       wt: false,
@@ -127,7 +132,7 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     }));
     const hasBranchRef = refItems.some((x) => !x.tag);
     // Worktree HEAD chip only when no branch ref already names it (e.g. detached worktrees).
-    if (!hasBranchRef) for (const p of c.worktreeHeads) refItems.push({ text: `wt ${shortPath(p, 1).replace(/^…\//, '')}`, head: false, tag: false, wt: true, title: `HEAD of worktree ${p}` });
+    if (!hasBranchRef) for (const p of c.worktreeHeads) refItems.push({ text: `wt ${shortWorktreeLabel(shortPath(p, 1).replace(/^…\//, ''))}`, head: false, tag: false, wt: true, title: `HEAD of worktree ${p}` });
     refItems.sort((a, b) => Number(b.head) - Number(a.head) || Number(a.tag) - Number(b.tag));
     const first = refItems[0];
     const refs = first
@@ -139,17 +144,24 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     const attrs = badges.length > 1
       ? [badges[0]!, h('span', { class: 'attr attr-more', title: `${badges.length - 1} more attribution(s); select the commit for details` }, `+${badges.length - 1}`)]
       : badges;
-    const label = `${shortSha(c.sha)} ${c.subject}${claimed ? ', claimed by selected agent' : ''}${isWtHead ? ', HEAD of selected worktree' : ''}`;
+    const wts = o.commitWorktrees?.(c.sha) ?? [];
+    const inWt = o.worktreeShas?.has(c.sha) ?? false;
+    const wtMarks = wts.length
+      ? h('span', { class: 'c-wts', title: `Worktree${wts.length === 1 ? '' : 's'}: ${wts.map((w) => w.name).join(', ')}` },
+          wts.slice(0, 4).map((w) => h('span', { class: cls('c-wt', `wt-c${w.color}`), 'aria-hidden': 'true' })))
+      : null;
+    const label = `${shortSha(c.sha)} ${c.subject}${wts.length ? `, worktree ${wts.map((w) => w.name).join(', ')}` : ''}${claimed ? ', claimed by selected agent' : ''}${isWtHead ? ', HEAD of selected worktree' : ''}`;
     const row = h('div', { role: 'listitem', class: 'graph-li' },
       h('button', {
         type: 'button',
-        class: cls('commit-row', c.sha === o.selectedSha && 'is-selected', claimed && 'is-claimed', claimed && `claimed-${claimed}`, isWtHead && 'is-wt-head'),
+        class: cls('commit-row', c.sha === o.selectedSha && 'is-selected', claimed && 'is-claimed', claimed && `claimed-${claimed}`, isWtHead && 'is-wt-head', inWt && 'is-in-wt'),
         'data-focus': `commit:${c.sha}`,
         'data-sha': c.sha,
         'aria-pressed': c.sha === o.selectedSha ? 'true' : 'false',
         'aria-label': label,
         onclick: () => o.onSelect(c.sha),
       },
+      wtMarks ?? h('span', { class: 'c-wts', 'aria-hidden': 'true' }),
       h('span', { class: 'c-sha mono' }, shortSha(c.sha)),
       h('span', { class: 'c-main' }, refs.length ? h('span', { class: 'c-refs' }, refs) : null, h('span', { class: 'c-subject', title: c.subject }, c.subject)),
       h('span', { class: 'c-attrs' }, attrs),

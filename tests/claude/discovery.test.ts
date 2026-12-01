@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeRoot, listSessions, LogAccessError, matchesWorkspace } from '../../src/claude/discovery';
+import { claudeRoot, isPidAlive, listPickerSessions, listRunning, listSessions, LogAccessError, matchesWorkspace, type HeadCache } from '../../src/claude/discovery';
 import { jsonl, userPrompt } from './fixtures';
 
 let tmp: string;
@@ -148,5 +148,55 @@ describe('session title', () => {
     expect(t['print-mode']).not.toContain('\x1b');
     expect(t.blocks).toBe('array prompt');
     expect(t.untitled).toBeUndefined();
+  });
+});
+
+describe('resume-style titles and running sessions', () => {
+  it('/rename (custom-title) beats ai-title; titles past the head are read from the tail', async () => {
+    writeSession('-a', 'renamed', jsonl(
+      userPrompt('prompt', { cwd: '/ws/repo' }),
+      { type: 'ai-title', aiTitle: 'AI', sessionId: 'renamed' },
+      { type: 'custom-title', customTitle: 'My name', sessionId: 'renamed' },
+    ), 2000);
+    const pad = { type: 'attachment', pad: 'p'.repeat(300 * 1024) };
+    writeSession('-b', 'long', jsonl(userPrompt('first', { cwd: '/ws/repo' }), pad, { type: 'ai-title', aiTitle: 'Late title', sessionId: 'long' }), 1000);
+    const t = Object.fromEntries((await listSessions(tmp, ['/ws/repo'])).map(r => [r.sessionId, r.title]));
+    expect(t.renamed).toBe('My name');
+    expect(t.long).toBe('Late title');
+  });
+
+  it('head cache: grown file only refreshes titles from the tail', async () => {
+    const f = writeSession('-a', 's1', jsonl(userPrompt('first', { cwd: '/ws/repo' })), 1000);
+    const cache: HeadCache = new Map();
+    expect((await listSessions(tmp, ['/ws/repo'], cache))[0]!.title).toBe('first');
+    fs.appendFileSync(f, jsonl({ type: 'ai-title', aiTitle: 'Now titled', sessionId: 's1' }));
+    expect((await listSessions(tmp, ['/ws/repo'], cache))[0]!.title).toBe('Now titled');
+  });
+
+  it('listRunning skips dead pids and malformed entries; picker puts running sessions first', async () => {
+    const dir = path.join(tmp, 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    const reg = (pid: number, o: object) => fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, ...o }));
+    reg(11, { sessionId: 'live-here', cwd: '/ws/repo', name: 'repo-1', status: 'busy', updatedAt: 5 });
+    reg(12, { sessionId: 'live-else', cwd: '/other', name: 'other-2', status: 'idle', updatedAt: 9 });
+    reg(13, { sessionId: 'dead', cwd: '/ws/repo' });
+    reg(14, { sessionId: '../evil', cwd: '/ws/repo' });
+    fs.writeFileSync(path.join(dir, '15.json'), '{broken');
+    const alive = (pid: number) => pid !== 13;
+    expect((await listRunning(tmp, alive)).map(r => r.sessionId)).toEqual(['live-else', 'live-here']);
+
+    writeSession('-ws-repo', 'live-here', jsonl(userPrompt('a', { cwd: '/ws/repo' })), 1000);
+    writeSession('-other', 'live-else', jsonl(userPrompt('b', { cwd: '/other' })), 1000);
+    writeSession('-ws-repo', 'dead', jsonl(userPrompt('c', { cwd: '/ws/repo' })), 3000);
+    const res = await listPickerSessions(tmp, ['/ws/repo'], undefined, alive);
+    expect(res.map(r => [r.sessionId, !!r.running, r.inWorkspace])).toEqual([
+      ['live-here', true, true], ['live-else', true, false], ['dead', false, true],
+    ]);
+    expect(res[0]!.running?.name).toBe('repo-1');
+  });
+
+  it('isPidAlive: own process yes, nonsense no', () => {
+    expect(isPidAlive(process.pid)).toBe(true);
+    expect(isPidAlive(-1)).toBe(false);
   });
 });

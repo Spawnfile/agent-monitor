@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2
+
+- **Sessions in the sidebar**: running Claude Code sessions (from `~/.claude/sessions`, live processes only) are
+  listed with their `claude --resume` name (`/rename` name, AI title or first prompt), busy/idle status and short name,
+  grouped as running here / running in other folders / recent. Click to open; the open session is shown at the top of
+  the agent tree, and the back button returns to the list. "Select Live Session" uses the same grouped list.
+- **Auto-follow** (`claudeAgentLens.autoFollow`, on by default): shows the newest session of the workspace without a
+  manual pick and switches to sessions started later, e.g. `claude` in another terminal. A manual pick pins a session.
+- **At a glance** strip on the dashboard: agent status counts, what unfinished agents are doing now, worktrees with
+  commits ahead of main, latest commit.
+- **Readable worktrees**: colour-coded worktree pills everywhere (agent rows, worktree list, commits); generated names
+  like `worktree-agent-a4cffdc7…` are shortened to `agent-a4cffdc`.
+- **Worktrees affected** strip above the commit graph, plus per-commit worktree markers.
+- Fix: an open dropdown (scenario, filters) no longer closes when the view updates; the search box, "Session info",
+  pressed buttons and text selections also survive live updates.
+
 ## 0.1.1
 
 - Shorter Marketplace README with badges, quick links and a note on Git worktree workflows.

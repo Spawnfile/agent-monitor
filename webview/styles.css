@@ -410,7 +410,7 @@ progress::-webkit-progress-value { background: var(--vscode-progressBar-backgrou
 .commit-row {
   width: 100%; height: var(--row);
   display: grid; align-items: center; gap: var(--s2);
-  grid-template-columns: 56px minmax(0, 1fr) minmax(0, max-content) 76px;
+  grid-template-columns: 22px 56px minmax(0, 1fr) minmax(0, max-content) 76px;
   padding: 0 var(--s3) 0 calc(var(--graph-w) + 4px);
   background: none; border: none; text-align: left; cursor: pointer;
 }
@@ -431,7 +431,7 @@ progress::-webkit-progress-value { background: var(--vscode-progressBar-backgrou
 .c-attrs:empty { width: 184px; }
 .panel-graph { container-type: inline-size; }
 @container (max-width: 640px) {
-  .commit-row { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .commit-row { grid-template-columns: 22px 56px minmax(0, 1fr) auto; }
   .c-attrs, .c-attrs:empty { width: 128px; }
   .c-time { display: none; }
 }
@@ -523,7 +523,7 @@ body.vscode-high-contrast .commit-row.is-selected { outline: 1px dashed var(--am
   input[type="search"] { width: 100%; }
 
   .tree-now, .tree-unresolved { padding-left: 120px; }
-  .commit-row { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .commit-row { grid-template-columns: 22px 56px minmax(0, 1fr) auto; }
   .c-attrs, .c-attrs:empty { width: auto; max-width: 140px; }
   .c-time { display: none; }
   .wt-agents, .wt-note { padding-left: 0; }
@@ -535,3 +535,87 @@ body.vscode-high-contrast .commit-row.is-selected { outline: 1px dashed var(--am
 
 .out-error { margin: var(--s2) 0 0; font-size: var(--t-meta); color: var(--am-fg); border-left: 2px solid var(--am-err); padding-left: var(--s2); }
 .term-toggle { margin: var(--s1) 0 0 var(--s4); font-size: var(--t-meta); }
+
+/* ---------------- worktree colours (shared: pills, worktree list, affected strip, commit markers) ---------------- */
+.wt-c0 { --wt: var(--lane-0); }
+.wt-c1 { --wt: var(--lane-1); }
+.wt-c2 { --wt: var(--lane-2); }
+.wt-c3 { --wt: var(--lane-3); }
+.wt-c4 { --wt: var(--lane-4); }
+.wt-c5 { --wt: var(--lane-5); }
+.wt-c6 { --wt: var(--lane-6); }
+.wt-c7 { --wt: var(--lane-7); }
+
+/* Readable worktree name: full name, coloured edge + tint, normal (not meta) text size. */
+.wt-pill {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 32ch; flex: 0 1 auto;
+  padding: 1px 6px 1px 5px; border-radius: 3px; line-height: 16px;
+  border: 1px solid color-mix(in srgb, var(--wt) 55%, transparent);
+  border-left: 3px solid var(--wt);
+  background: color-mix(in srgb, var(--wt) 14%, transparent);
+  color: var(--am-fg); font-family: var(--am-mono); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.wt-pill .icon { width: 12px; height: 12px; color: var(--wt); flex: none; }
+.wt-pill-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wt-pill-compact { font-size: var(--t-meta); padding: 0 4px 0 3px; max-width: 22ch; }
+.is-selected .wt-pill { color: inherit; }
+
+.wt { border-left: 3px solid var(--wt); }
+.wt-branch-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wt-branch .icon { color: var(--wt); }
+.chip { max-width: 36ch; }
+
+/* ---------------- at a glance ---------------- */
+.glance {
+  display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 2fr) minmax(170px, 1fr) minmax(200px, 1.4fr);
+  gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--am-border);
+}
+@media (max-width: 900px) { .glance { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .glance { grid-template-columns: minmax(0, 1fr); } }
+.glance-card {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left;
+  padding: var(--s1) var(--s2); border: 1px solid var(--am-border); border-radius: 3px;
+  background: transparent; color: var(--am-fg); font: inherit;
+}
+.glance-card.is-action { cursor: pointer; }
+.glance-card.is-action:hover { border-color: var(--am-accent); }
+.glance-card.is-action:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.glance-label { font-size: var(--t-meta); color: var(--am-muted); text-transform: uppercase; letter-spacing: .04em; }
+.glance-value { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glance-sub { font-size: var(--t-meta); color: var(--am-muted); display: flex; flex-wrap: wrap; gap: var(--s1); align-items: center; min-width: 0; }
+.glance-commit { display: flex; gap: var(--s1); min-width: 0; }
+.glance-commit-sub { display: inline-flex; flex-wrap: wrap; gap: var(--s1); align-items: center; }
+.glance-now-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.glance-now-list li { display: flex; align-items: center; gap: var(--s1); min-width: 0; white-space: nowrap; }
+.glance-agent { font-weight: 600; flex: none; padding: 0; }
+.glance-tool { font-weight: 600; flex: none; color: var(--am-muted); }
+.glance-now-text { min-width: 0; color: var(--am-muted); }
+
+/* ---------------- worktrees affected (above the commit graph) ---------------- */
+.affected { display: flex; flex-wrap: wrap; gap: var(--s2); padding: 0 var(--s3) var(--s2); }
+.affected-item {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; flex: 1 1 200px; text-align: left;
+  padding: var(--s1) var(--s2); border: 1px solid var(--am-border); border-top: 3px solid var(--wt); border-radius: 3px;
+  background: transparent; color: var(--am-fg); font: inherit; cursor: pointer;
+}
+.affected-item:hover { border-color: var(--am-accent); border-top-color: var(--wt); }
+.affected-item.is-selected { background: color-mix(in srgb, var(--wt) 16%, transparent); }
+.affected-item.is-quiet { opacity: .7; }
+.affected-item:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.affected-line1 { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.affected-count { font-size: var(--t-meta); color: var(--am-muted); white-space: nowrap; }
+.affected-count.has-ahead { color: var(--am-fg); font-weight: 600; }
+.affected-last { display: flex; gap: var(--s1); font-size: var(--t-meta); min-width: 0; color: var(--am-muted); }
+.affected-agents { font-size: var(--t-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------- commit rows: worktree markers ---------------- */
+.c-wts { display: inline-flex; gap: 2px; width: 22px; flex: none; justify-content: flex-start; align-items: center; }
+.c-wt { width: 6px; height: 14px; border-radius: 1px; background: var(--wt); }
+.commit-row.is-in-wt { box-shadow: inset 3px 0 0 var(--am-accent); }
+
+.affected-line1 .wt-pill, .glance-now-list .wt-pill, .glance-commit-sub .wt-pill { flex: none; max-width: 100%; }
+.affected-line1 .affected-count { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.glance-card > .glance-value { white-space: normal; }
+.tree-line1 .wt-pill { flex: 0 0 auto; }
+.affected-line1 { flex-wrap: wrap; row-gap: 2px; }
