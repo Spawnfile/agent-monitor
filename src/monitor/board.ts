@@ -4,6 +4,7 @@
 // (onSession). With nothing tracked an idle controller (mode 'none', session IDLE_SESSION) stands in.
 // No `vscode` import: every side effect goes through the injected ControllerDeps.
 import { MAX_SUBSCRIBED, isWebviewMessage, type AgentView, type BoardAgent, type BoardModel, type BoardPane, type BoardWorktree, type HostMessage, type InspectTarget, type SessionInfo, type SourceMode, type ViewModel, type WorktreeScope } from '../shared/types';
+import { CatchUpQueue } from './catchUpQueue';
 import { DEFAULT_DEBOUNCE_MS, MonitorController, type ControllerDeps, type ControllerOptions, type IdleState, type PaneData } from './controller';
 import type { ReplayClock } from '../mock/replay';
 import { getScenario } from '../mock/scenarios';
@@ -137,9 +138,11 @@ export class Board {
   /** Last inspect target per session id, oldest first (at most MAX_INSPECT_TARGETS). */
   private readonly inspects = new Map<string, InspectTarget>();
   private disposed = false;
+  /** One backlog parse at a time across all tracked live sessions. */
+  private readonly catchUp = new CatchUpQueue();
 
   constructor(private readonly deps: ControllerDeps, opts: ControllerOptions = {}) {
-    this.opts = { ...opts };
+    this.opts = { ...opts, catchUpQueue: this.catchUp };
     this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.idle = new MonitorController(deps, this.opts);
     this.shown = this.idle;
@@ -223,7 +226,7 @@ export class Board {
     const id = src.kind === 'live' ? src.session.sessionId : `mock:${src.scenario}`;
     const existing = this.entries.find((e) => e.id === id);
     if (existing) {
-      if (!opts.auto) existing.auto = false;
+      if (!opts.auto) { existing.auto = false; existing.c.prioritizeCatchUp(); }
       return true;
     }
     if (this.entries.length >= MAX_TRACKED || (src.kind === 'mock' && !getScenario(src.scenario))) return false;
@@ -233,6 +236,7 @@ export class Board {
     const e: Entry = { id, mode: src.kind, auto: !!opts.auto, c, vm: c.getModel(), unsubs: [] };
     e.unsubs = this.wire(c, e);
     this.entries.push(e);
+    if (!opts.auto) c.prioritizeCatchUp();
     this.refocus();
     return true;
   }
@@ -258,6 +262,7 @@ export class Board {
   setFocus(id: string | null): void {
     if (id !== null && !this.has(id)) return;
     this.focusId = id;
+    if (id !== null) this.entries.find((e) => e.id === id)?.c.prioritizeCatchUp();
     this.refocus();
   }
 

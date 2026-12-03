@@ -1,6 +1,7 @@
 // Host-side orchestration: one active source (Live or Mock) → reducer → correlate → ViewModel.
 // No `vscode` import and no direct fs / child_process use: every side effect is an injected dependency,
 // so this module is unit-testable and Mock Mode provably never touches disk or Git.
+import type { CatchUpQueue } from './catchUpQueue';
 import { DEFAULT_VIEW_PREFS, type ActivityView, type GitView, type ReplayView, type SessionInfo, type ToolResultView, type ViewModel, type WorktreeScope } from '../shared/types';
 import type { FileRef, GitSnapshot, SessionSnapshot, SourceOp } from './contracts';
 import { activityDelta, applyOp, createState, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
@@ -57,6 +58,8 @@ export interface ControllerOptions {
   commitLimit?: number;
   pollMs?: number;
   worktreeScope?: WorktreeScope;
+  /** Shared queue serialising the initial backlog parse of live sessions (absent: start immediately). */
+  catchUpQueue?: CatchUpQueue;
 }
 
 export interface OpenMockOptions {
@@ -122,6 +125,9 @@ export class MonitorController {
   /** Initial backlog catch-up of the live source: git triggers from historic rows are coalesced into one request at its end. */
   private catchingUp = false;
   private catchUpTrigger = false;
+  /** Live source created but still waiting for its turn in the catch-up queue (no file reads yet). */
+  private queuedKey: string | undefined;
+  private readonly catchUpQueue: CatchUpQueue | undefined;
   private liveError: string | undefined;
   private gitCwd: string | undefined;
   private gitInFlight = false;
@@ -156,6 +162,7 @@ export class MonitorController {
   private worktreeScope: WorktreeScope;
 
   constructor(private readonly deps: ControllerDeps, opts: ControllerOptions = {}) {
+    this.catchUpQueue = opts.catchUpQueue;
     this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.gitIntervalMs = opts.gitIntervalMs ?? DEFAULT_GIT_INTERVAL_MS;
     this.commitLimit = opts.commitLimit ?? 100;
@@ -223,6 +230,11 @@ export class MonitorController {
     return true;
   }
 
+  /** Moves this session's backlog parse to the front of the catch-up queue (no-op once it started). */
+  prioritizeCatchUp(): void {
+    if (this.queuedKey !== undefined) this.catchUpQueue?.prioritize(this.queuedKey);
+  }
+
   /** Direct access for deterministic scripts/tests (jumpToEnd etc.). Undefined outside Mock Mode. */
   get replayHandle(): Replay | undefined { return this.replay; }
 
@@ -247,11 +259,22 @@ export class MonitorController {
         this.pollMs,
         (e) => this.onLiveError(gen, e),
       );
-      this.live.start();
-      this.live.pollNow().then(
-        () => { endCatchUp(); if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
-        (e: unknown) => { endCatchUp(); this.onLiveError(gen, e); },
-      );
+      const live = this.live;
+      const catchUp = (): Promise<void> => {
+        if (gen !== this.gen) return Promise.resolve();
+        this.queuedKey = undefined;
+        try { live.start(); } catch (e) { this.catchingUp = false; this.onLiveError(gen, e); return Promise.resolve(); }
+        return live.pollNow().then(
+          () => { endCatchUp(); if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
+          (e: unknown) => { endCatchUp(); this.onLiveError(gen, e); },
+        );
+      };
+      if (this.catchUpQueue) {
+        this.queuedKey = session.sessionId;
+        this.catchUpQueue.add(session.sessionId, catchUp);
+      } else {
+        void catchUp();
+      }
     } catch (e) {
       this.catchingUp = false;
       this.onLiveError(gen, e);
@@ -295,7 +318,7 @@ export class MonitorController {
   refresh(): void {
     if (this.mode === 'live' && this.live) {
       const gen = this.gen;
-      this.live.pollNow().catch((e: unknown) => this.onLiveError(gen, e));
+      if (this.queuedKey === undefined) this.live.pollNow().catch((e: unknown) => this.onLiveError(gen, e));
       void this.requestGit();
     }
     this.scheduleEmit();
@@ -428,6 +451,8 @@ export class MonitorController {
   /** Stops every source/timer and resets all per-source state. Live and Mock data never mix. */
   private teardown(): void {
     this.gen++;
+    if (this.queuedKey !== undefined) this.catchUpQueue?.cancel(this.queuedKey);
+    this.queuedKey = undefined;
     this.replay?.dispose();
     this.replay = undefined;
     this.scenario = undefined;
