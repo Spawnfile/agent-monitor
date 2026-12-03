@@ -96,6 +96,7 @@ export function liveHarness(gitImpl?: (cwd: string, limit: number) => Promise<Gi
   const clock = new FakeClock(1000);
   const sources: FakeLive[] = [];
   const gitCalls: { cwd: string; limit: number }[] = [];
+  const gitFresh: (boolean | undefined)[] = [];
   const detailCalls: { repoRoot: string; sha: string }[] = [];
   const deps: ControllerDeps = {
     createLiveSource: (root, session, onOps, pollMs, onError) => {
@@ -103,8 +104,9 @@ export function liveHarness(gitImpl?: (cwd: string, limit: number) => Promise<Gi
       sources.push(s);
       return s;
     },
-    collectGit: (cwd, limit) => {
+    collectGit: (cwd, limit, fresh) => {
       gitCalls.push({ cwd, limit });
+      gitFresh.push(fresh);
       return gitImpl ? gitImpl(cwd, limit) : Promise.resolve({ state: 'no-repo', message: 'not a git repository', worktrees: [], commits: [], limit, truncated: false });
     },
     commitDetail: async (repoRoot, sha) => { detailCalls.push({ repoRoot, sha }); return `commit ${sha}\n\n    \u001b[31mred\u001b[0m subject`; },
@@ -116,7 +118,7 @@ export function liveHarness(gitImpl?: (cwd: string, limit: number) => Promise<Gi
   c.onModel((vm) => models.push(vm));
   const acts = new ActivityMirror();
   c.onActivities(acts.apply);
-  return { c, clock, sources, gitCalls, detailCalls, models, acts, last: () => models[models.length - 1]! };
+  return { c, clock, sources, gitCalls, gitFresh, detailCalls, models, acts, last: () => models[models.length - 1]! };
 }
 
 export const flush = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };

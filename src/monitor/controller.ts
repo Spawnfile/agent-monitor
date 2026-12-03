@@ -322,7 +322,7 @@ export class MonitorController {
     if (this.mode === 'live' && this.live) {
       const gen = this.gen;
       if (this.queuedKey === undefined) this.live.pollNow().catch((e: unknown) => this.onLiveError(gen, e));
-      void this.requestGit();
+      void this.requestGit(true);
     }
     this.scheduleEmit();
   }

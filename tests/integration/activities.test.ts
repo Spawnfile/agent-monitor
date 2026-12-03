@@ -231,4 +231,17 @@ describe('git refresh trigger from finished git shell commands', () => {
     await flush();
     expect(h.gitCalls.length).toBe(base + 1);
   });
+
+  it('manual refresh and git-command triggers ask the collector for fresh data; the initial open does not', async () => {
+    const h = liveHarness();
+    h.c.openLive(SESSION, '/root', ['/work/repo']);
+    await flush();
+    expect(h.gitFresh[0]).toBeFalsy();
+    h.c.refresh();
+    await flush();
+    expect(h.gitFresh.at(-1)).toBe(true);
+    h.sources[0]!.push(shellOps('git status'));
+    await flush();
+    expect(h.gitFresh.at(-1)).toBe(true);
+  });
 });
