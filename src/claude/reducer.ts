@@ -4,7 +4,7 @@ import { PREVIEW_CHARS } from '../shared/types';
 import type { ActivityView, AgentStatus, AgentView, Diagnostics, ToolCategory, ToolResultSummary, ToolResultView, ToolState } from '../shared/types';
 import { reportsCommitSha } from './commitReport';
 import type { CommitClaim, FileRef, SessionSnapshot, SourceOp } from '../monitor/contracts';
-import { LineSplitter, type LineRef } from './lines';
+import { LineSplitter, shrinkBase64, type LineRef } from './lines';
 import { sanitizeText } from '../shared/sanitize';
 
 export const MAX_FIELD = 64 * 1024;          // per stored text field (UTF-16 code units)
@@ -198,10 +198,10 @@ function applyMeta(s: SessionState, f: FileRef & { agentId: string }, raw: unkno
 }
 
 function applyLine(s: SessionState, f: FileRef, fs: FileState, ref: LineRef): void {
-  const line = ref.line;
   let rec: unknown;
   try {
-    rec = JSON.parse(line);
+    // Byte offsets come from `ref`, not the parsed text, so detail re-reads still see the full line.
+    rec = JSON.parse(shrinkBase64(ref.line));
   } catch {
     s.diagnostics.malformed++;
     return;
