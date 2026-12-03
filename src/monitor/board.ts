@@ -324,6 +324,7 @@ export class Board {
   }
 
   dispose(): void {
+    this.catchUp.clear();
     for (const e of this.entries) this.drop(e);
     this.entries = [];
     this.idle.dispose();

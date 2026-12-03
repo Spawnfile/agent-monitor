@@ -81,6 +81,42 @@ describe('Board catch-up queue', () => {
     expect(sources[1]!.polls).toBe(before[1]!);
     board.dispose();
   });
+
+  it('disposing a board with 1 running and 3 queued sessions starts none of the queued', async () => {
+    const { sources, board } = harness();
+    FakeLive.gate = deferred<void>().promise;
+    track(board, 's1');
+    FakeLive.gate = undefined;
+    track(board, 's2'); track(board, 's3'); track(board, 's4');
+    expect(sources.map((s) => s.started)).toEqual([true, false, false, false]);
+    board.dispose(); await flush();
+    expect(sources.map((s) => s.started)).toEqual([true, false, false, false]);
+  });
+
+  it('a stalled first poll ends catch-up: one git request, then live triggers resume', async () => {
+    const clock = new FakeClock(1000);
+    let gits = 0;
+    const sources: FakeLive[] = [];
+    const deps: ControllerDeps = {
+      createLiveSource: (root, session, onOps, pollMs, onError) => { const s = new FakeLive(root, session, onOps, pollMs, onError); sources.push(s); return s; },
+      collectGit: () => { gits++; return Promise.resolve({ state: 'no-repo', message: '', worktrees: [], commits: [], limit: 1, truncated: false }); },
+      commitDetail: async () => '',
+      timers: clock,
+      wallNow: () => 42,
+    };
+    const q = new CatchUpQueue(1000, { setTimeout: (fn, ms) => clock.setTimeout(fn, ms), clearTimeout: (h) => clock.clearTimeout(h as never) });
+    const { MonitorController } = await import('../../src/monitor/controller');
+    const c = new MonitorController(deps, { catchUpQueue: q } as never);
+    FakeLive.gate = deferred<void>().promise; // first poll never settles
+    c.openLive(mk('s1'), '/r', ['/w']);
+    FakeLive.gate = undefined;
+    await flush();
+    const before = gits;
+    clock.advance(1000); await flush();
+    expect((c as unknown as { catchingUp: boolean }).catchingUp).toBe(false);
+    expect(gits).toBeLessThanOrEqual(before + 1);
+    c.dispose();
+  });
 });
 
 describe('CatchUpQueue slot release', () => {
@@ -106,6 +142,7 @@ describe('CatchUpQueue slot release', () => {
     q.add('b', () => { log.push('b'); return gb.promise; });
     q.add('c', async () => { log.push('c'); });
     q.cancel('a');
+    await flush();
     expect(log).toEqual(['a', 'b']);
     ga.resolve(); await flush();
     expect(log).toEqual(['a', 'b']); // b still holds the slot
@@ -123,11 +160,11 @@ describe('CatchUpQueue slot release', () => {
     q.add('c', async () => { log.push('c'); });
     advance(900); q.touch('a'); advance(900);
     expect(log).toEqual(['a']);
-    advance(200);
+    advance(200); await flush();
     expect(log).toEqual(['a', 'b']);
     ga.resolve(); await flush();
     expect(log).toEqual(['a', 'b']);
-    advance(1000);
+    advance(1000); await flush();
     expect(log).toEqual(['a', 'b', 'c']);
     gb.resolve(); await flush();
   });

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { collectGit, collectGitShared, resetGitShare, GIT_SHARE_TTL_MS, commitDetail, listWorktreePaths, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
+import { collectGit, collectGitShared, resetGitShare, gitShareSize, GIT_SHARE_TTL_MS, commitDetail, listWorktreePaths, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
 import { samePath } from '../../src/shared/paths';
 
 // All mutating git commands below run ONLY inside a fresh mkdtemp directory.
@@ -235,6 +235,21 @@ describe('collectGitShared', () => {
     t += GIT_SHARE_TTL_MS;
     expect((await collectGitShared(r, 50, {}, false, now)).commits).toHaveLength(3); // expired
     expect((await collectGitShared(r, 10, {}, false, now)).limit).toBe(10); // limit is part of the key
+    resetGitShare();
+  });
+
+  it('evicts expired entries on insert so only live ones are held', async () => {
+    resetGitShare();
+    const r = join(base, 'share-repo');
+    let t = 1000;
+    const now = () => t;
+    await collectGitShared(r, 50, {}, false, now);
+    await collectGitShared(r, 60, {}, false, now);
+    await collectGitShared(r, 70, {}, false, now);
+    expect(gitShareSize()).toBe(3);
+    t += GIT_SHARE_TTL_MS;
+    await collectGitShared(r, 80, {}, false, now);
+    expect(gitShareSize()).toBe(1);
     resetGitShare();
   });
 });

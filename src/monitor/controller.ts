@@ -274,7 +274,7 @@ export class MonitorController {
       };
       if (this.catchUpQueue) {
         this.queuedKey = session.sessionId;
-        this.catchUpQueue.add(session.sessionId, catchUp);
+        this.catchUpQueue.add(session.sessionId, catchUp, endCatchUp);
       } else {
         void catchUp();
       }

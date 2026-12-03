@@ -138,6 +138,13 @@ export const GIT_SHARE_TTL_MS = 2500;
 interface Shared { at: number; promise: Promise<GitSnapshot>; done: boolean }
 const shared = new Map<string, Shared>();
 
+function evictExpired(t: number): void {
+  for (const [k, v] of shared) if (v.done && t - v.at >= GIT_SHARE_TTL_MS) shared.delete(k);
+}
+
+/** Number of retained shared collections (tests). */
+export function gitShareSize(): number { return shared.size; }
+
 /**
  * Sessions in the same repository share one collection: concurrent callers join the in-flight promise and a
  * successful result is reused for GIT_SHARE_TTL_MS. The key is the repository root git reports for the cwd (compared
@@ -150,6 +157,7 @@ export function collectGitShared(cwd: string, limit: number, opts: GitOptions = 
     const key = `${opts.gitPath ?? 'git'}\0${normalizeKey(root)}\0${limit}`;
     const hit = shared.get(key);
     if (!fresh && hit && (!hit.done || now() - hit.at < GIT_SHARE_TTL_MS)) return hit.promise;
+    evictExpired(now());
     const entry: Shared = { at: now(), done: false, promise: collect() };
     shared.set(key, entry);
     void entry.promise.then(

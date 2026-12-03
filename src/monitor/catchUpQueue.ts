@@ -10,9 +10,11 @@ export interface CatchUpTimers {
 
 export const CATCH_UP_STALL_MS = 30_000;
 
+interface Active { key: string; timer: unknown; onStall?: () => void }
+
 export class CatchUpQueue {
-  private waiting: { key: string; run: () => Promise<void> }[] = [];
-  private active: { key: string; timer: unknown } | undefined;
+  private waiting: { key: string; run: () => Promise<void>; onStall?: () => void }[] = [];
+  private active: Active | undefined;
 
   constructor(
     private readonly stallMs = CATCH_UP_STALL_MS,
@@ -20,9 +22,9 @@ export class CatchUpQueue {
   ) {}
 
   /** Queues `run` under `key` (replacing a waiting entry with the same key). */
-  add(key: string, run: () => Promise<void>): void {
+  add(key: string, run: () => Promise<void>, onStall?: () => void): void {
     this.cancel(key);
-    this.waiting.push({ key, run });
+    this.waiting.push({ key, run, onStall });
     this.pump();
   }
 
@@ -38,29 +40,35 @@ export class CatchUpQueue {
     if (this.active?.key === key) this.release(this.active);
   }
 
+  /** Drops every waiting entry (the running one is untouched); used before tearing everything down. */
+  clear(): void {
+    this.waiting = [];
+  }
+
   /** Progress of the running task (e.g. a block was delivered): restarts its stall timer. */
   touch(key: string): void {
     const a = this.active;
     if (a?.key === key) this.arm(a);
   }
 
-  private arm(a: { key: string; timer: unknown }): void {
+  private arm(a: Active): void {
     this.timers.clearTimeout(a.timer);
-    a.timer = this.timers.setTimeout(() => this.release(a), this.stallMs);
+    a.timer = this.timers.setTimeout(() => { if (this.active !== a) return; this.release(a); a.onStall?.(); }, this.stallMs);
   }
 
-  private release(a: { key: string; timer: unknown }): void {
+  // The next start is deferred to a microtask so a burst of same-tick cancels (teardown of many sessions) settles first.
+  private release(a: Active): void {
     if (this.active !== a) return;
     this.timers.clearTimeout(a.timer);
     this.active = undefined;
-    this.pump();
+    queueMicrotask(() => this.pump());
   }
 
   private pump(): void {
     if (this.active) return;
     const next = this.waiting.shift();
     if (!next) return;
-    const a = { key: next.key, timer: undefined as unknown };
+    const a: Active = { key: next.key, timer: undefined, onStall: next.onStall };
     this.active = a;
     this.arm(a);
     let p: Promise<void>;
