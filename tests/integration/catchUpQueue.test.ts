@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CatchUpQueue } from '../../src/monitor/catchUpQueue';
+import { CatchUpQueue, type CatchUpTimers } from '../../src/monitor/catchUpQueue';
 import { Board } from '../../src/monitor/board';
 import { FakeClock } from '../../src/monitor/fakeClock';
 import type { ControllerDeps } from '../../src/monitor/controller';
@@ -74,11 +74,61 @@ describe('Board catch-up queue', () => {
     board.setFocus('s3');
     g1.resolve(); await flush();
     expect(sources.map((s) => s.started)).toEqual([true, false, true]);
-    // s1 is caught up: refresh still polls it although the queue is busy
-    const before = sources[0]!.polls;
-    sources[0]!.push([]);
-    sources[0]!.pollNow();
-    expect(sources[0]!.polls).toBe(before + 1);
+    // s1 is caught up: refreshAll polls it; s2 is still queued and is skipped
+    const before = sources.map((s) => s.polls);
+    board.refreshAll();
+    expect(sources[0]!.polls).toBe(before[0]! + 1);
+    expect(sources[1]!.polls).toBe(before[1]!);
     board.dispose();
+  });
+});
+
+describe('CatchUpQueue slot release', () => {
+  function fakeTimers() {
+    let now = 0; let id = 0;
+    const t = new Map<number, { at: number; fn: () => void }>();
+    const timers: CatchUpTimers = {
+      setTimeout: (fn, ms) => { t.set(++id, { at: now + ms, fn }); return id; },
+      clearTimeout: (h) => { t.delete(h as number); },
+    };
+    const advance = (ms: number): void => {
+      now += ms;
+      for (const [k, v] of [...t]) if (v.at <= now) { t.delete(k); v.fn(); }
+    };
+    return { timers, advance };
+  }
+
+  it('cancelling the running task frees its slot; its late settle does not release another', async () => {
+    const q = new CatchUpQueue(1000, fakeTimers().timers);
+    const log: string[] = [];
+    const ga = deferred<void>(); const gb = deferred<void>();
+    q.add('a', () => { log.push('a'); return ga.promise; });
+    q.add('b', () => { log.push('b'); return gb.promise; });
+    q.add('c', async () => { log.push('c'); });
+    q.cancel('a');
+    expect(log).toEqual(['a', 'b']);
+    ga.resolve(); await flush();
+    expect(log).toEqual(['a', 'b']); // b still holds the slot
+    gb.resolve(); await flush();
+    expect(log).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a stalled task is released after the timeout, progress restarts the timer, late settle is harmless', async () => {
+    const { timers, advance } = fakeTimers();
+    const q = new CatchUpQueue(1000, timers);
+    const log: string[] = [];
+    const ga = deferred<void>(); const gb = deferred<void>();
+    q.add('a', () => { log.push('a'); return ga.promise; });
+    q.add('b', () => { log.push('b'); return gb.promise; });
+    q.add('c', async () => { log.push('c'); });
+    advance(900); q.touch('a'); advance(900);
+    expect(log).toEqual(['a']);
+    advance(200);
+    expect(log).toEqual(['a', 'b']);
+    ga.resolve(); await flush();
+    expect(log).toEqual(['a', 'b']);
+    advance(1000);
+    expect(log).toEqual(['a', 'b', 'c']);
+    gb.resolve(); await flush();
   });
 });

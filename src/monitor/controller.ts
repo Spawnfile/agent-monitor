@@ -451,7 +451,7 @@ export class MonitorController {
   /** Stops every source/timer and resets all per-source state. Live and Mock data never mix. */
   private teardown(): void {
     this.gen++;
-    if (this.queuedKey !== undefined) this.catchUpQueue?.cancel(this.queuedKey);
+    if (this.session) this.catchUpQueue?.cancel(this.session.sessionId);
     this.queuedKey = undefined;
     this.replay?.dispose();
     this.replay = undefined;
@@ -500,6 +500,7 @@ export class MonitorController {
 
   private onLiveOps(gen: number, ops: SourceOp[]): void {
     if (gen !== this.gen || this.mode !== 'live') return;
+    if (this.catchingUp && this.session) this.catchUpQueue?.touch(this.session.sessionId);
     for (const op of ops) applyOp(this.state, op);
     this.snapCache = undefined;
     this.loaded = true;
