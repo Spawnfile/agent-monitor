@@ -361,7 +361,8 @@
     "test": "vitest run",
     "preview": "node scripts/build.mjs && node scripts/preview.mjs",
     "package": "node scripts/build.mjs --production && vsce package --no-dependencies -o claude-agent-lens-0.2.0.vsix",
-    "mock-models": "node scripts/mock-models.mjs"
+    "mock-models": "node scripts/mock-models.mjs",
+    "bench:memory": "node --expose-gc scripts/bench/memory.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
