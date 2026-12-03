@@ -43,6 +43,25 @@ async function groupAction(page, panel, action) {
   await g.locator(action).click();
 }
 
+// Pin panels to another tracked session through Customize view's "Add" row, as a user would.
+async function addPanel(page, type, session) {
+  await page.click('[data-focus="customize"]');
+  await page.selectOption('[data-focus="add-type"]', type);
+  await page.selectOption('[data-focus="add-session"]', session);
+  await page.click('[data-focus="add-go"]');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+}
+// Two sessions side by side: Agent graph of session 1 (focused) and of session 2, Activity of session 2 under them.
+async function compare(page) {
+  await page.click('[data-focus="customize"]');
+  await page.click('[data-focus="pref-p-activity"]');
+  await page.keyboard.press('Escape');
+  await addPanel(page, 'graph', 'mock:uploader');
+  await addPanel(page, 'activity', 'mock:uploader');
+}
+const node = (page, panel, i) => page.locator(`.am-slot[data-pid="${panel}"] .react-flow__node`).nth(i).click();
+
 const shots = [
   { file: 'overview-live-mock-dark.png', q: pick('parallel-worktrees-mid', 'follow=1', 'overview'), theme: 'dark' },
   // Spec: nested agent with success + error + truncated output. The pipeline's nested agent only runs `ls`,
@@ -78,6 +97,24 @@ const shots = [
   { file: 'board-light.png', q: 'board=3', theme: 'light' },
   { file: 'customize-open-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark', act: (page) => page.click('[data-focus="customize"]') },
   { file: 'detail-sections-hidden-dark.png', q: 'board=3&focus=mock:ingest&hide=glance,worktrees&nofield=timestamps', theme: 'dark' },
+  // Panels per session (PLAN-0.2 §8): the focus-bound Inspector follows the last node clicked in either graph.
+  { file: 'sessions-compare-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark', act: async (page) => { await compare(page); await node(page, 'graph', 2); } },
+  { file: 'sessions-compare-inspect2-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark', act: async (page) => { await compare(page); await node(page, 'graph', 2); await node(page, 'graph~2', 1); } },
+  { file: 'sessions-compare-light.png', q: 'board=3&focus=mock:ingest', theme: 'light', act: async (page) => { await compare(page); await node(page, 'graph~2', 0); } },
+  {
+    // A pinned panel whose session stopped being tracked.
+    file: 'sessions-untracked-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark',
+    act: async (page) => {
+      await addPanel(page, 'graph', 'mock:uploader');
+      await page.click('[data-focus="switch:*"]');
+      await page.click('[data-focus="untrack:mock:uploader"]');
+      await page.click('[data-focus="open:mock:ingest"]');
+    },
+  },
+  {
+    file: 'add-panel-popover-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark',
+    act: (page) => groupAction(page, 'activity', '.ga-add'),
+  },
   { file: 'robustness-dark.png', q: pick('robustness', 'tab=terminal&agent=root', 'overview'), theme: 'dark', optional: true },
 ];
 const bench = process.argv.includes('--bench');

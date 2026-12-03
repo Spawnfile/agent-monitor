@@ -1,13 +1,18 @@
 // Shared render context: current model, persisted UI state, and actions.
 //
 // Ctx API for panel authors (webview/panels/<id>.ts(x)):
-//   A panel is `{ id, title, create(el, ctx) => { update(), dispose() } }`. The layout shell owns ONE live
-//   Ctx object and mutates it in place before every update(): keep the reference, but read fields at
-//   update() time, never cache ctx.model/ctx.ui/ctx.agents across updates.
-//   update() runs after every model / activity delta / prefs / selection change. `ctx.changed` says why:
-//   'activity' = only activity rows or fetched details changed (model, ui, prefs are the same objects).
+//   A panel is `{ id, title, create(el, ctx) => { update(), dispose() } }`. Every panel instance is bound to a
+//   session: "focused" (follows the switcher) or one pinned session id. The layout shell owns one live Ctx per
+//   binding and mutates it in place before every update(): keep the reference, but read fields at update()
+//   time, never cache ctx.model/ctx.ui/ctx.agents/ctx.session across updates (a focus-bound Ctx switches
+//   sessions in place). Several instances of one panel type may be mounted at once.
+//   update() runs after a model / activity delta / prefs / selection change of the panel's session. `ctx.changed`
+//   says why: 'activity' = only activity rows or fetched details changed (model, ui, prefs are the same objects).
 //
-//   Data      ctx.model (ViewModel of the focused session; activities are in ctx.store, not model.activities)
+//   Session   ctx.session: { id, title, index, running } of the session this Ctx shows now; index is the 1–6
+//             glyph shown on tabs and board panes (0 when only one session is tracked).
+//             A focus-bound Inspector shows the session of the last node clicked in any panel.
+//   Data      ctx.model (ViewModel of the panel's session; activities are in ctx.store, not model.activities)
 //             ctx.store.order (ActivityView[] in time order), ctx.store.byId, ctx.store.latestByAgent
 //             ctx.agents (key → AgentView), ctx.prefs (ViewPrefs), ctx.running (session alive; null = unknown)
 //   Inspect   ctx.inspect: { kind: 'agent' | 'commit' | 'activity'; id } | null
@@ -25,7 +30,8 @@
 //             ctx.commitDetail(sha): string | undefined (git show --stat text); requests it when missing.
 //             Both trigger another update() when the answer arrives.
 //   Layout    ctx.shown: ids of the panels in the layout; ctx.board: tracked sessions or null
-//   Actions   ctx.post(msg) (WebviewMessage to the host), ctx.update(patch) (UiState), ctx.setPrefs(next)
+//   Actions   ctx.post(msg) (WebviewMessage to the host, tagged with the panel's session), ctx.update(patch)
+//             (UiState of the panel's session), ctx.setPrefs(next)
 import type { AgentStatus, BoardModel, InspectTarget, AgentView, ToolState, ViewModel, ViewPrefs, WebviewMessage, WorktreeView } from '../../src/shared/types';
 import { h, icon, cls } from './dom';
 import type { ActivityStore, Detail, DetailCache } from './store';
@@ -48,14 +54,12 @@ export interface UiState {
   inspect: InspectTarget | null;
   /** identity of the data source the selection belongs to: mode | session | replay scenario */
   ident?: string;
-  /** per-session view state of the other tracked sessions, by ident, restored when one is opened again */
-  sessions?: Record<string, SessionUi>;
 }
 
 export type { InspectTarget };
 
-export const SESSION_KEYS = ['inspect', 'selectedAgent', 'selectedCommit', 'selectedWorktree', 'expanded', 'collapsed', 'tab', 'rowLimit', 'detailsOpen'] as const;
-export type SessionUi = Pick<UiState, typeof SESSION_KEYS[number]>;
+/** Which session a Ctx shows. index = glyph 1–6 (0 when the session has none, e.g. only one is tracked). */
+export interface SessionLabel { id: string; title: string; index: number; running: boolean }
 
 export const DEFAULT_UI: UiState = {
   v: 1,
@@ -73,6 +77,7 @@ export const DEFAULT_UI: UiState = {
 };
 
 export interface Ctx {
+  session: SessionLabel;
   model: ViewModel;
   ui: UiState;
   /** What the user chose to see (Customize view). */

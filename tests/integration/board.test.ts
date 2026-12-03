@@ -1,24 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { Board, MAX_TRACKED, buildPane } from '../../src/monitor/board';
+import { Board, IDLE_SESSION, MAX_TRACKED, buildPane, type SessionMessage } from '../../src/monitor/board';
 import type { ControllerDeps, ControllerOptions } from '../../src/monitor/controller';
 import { FakeClock } from '../../src/monitor/fakeClock';
-import type { AgentView, BoardModel, SessionInfo, ViewModel } from '../../src/shared/types';
+import { MAX_SUBSCRIBED, type AgentView, type BoardModel, type SessionInfo, type ViewModel } from '../../src/shared/types';
 import { ActivityMirror, FakeLive, SESSION, flush, throwingDeps } from './helpers';
 
 function harness(opts: ControllerOptions = {}, deps?: ControllerDeps) {
   const calls: string[] = [];
   const clock = new FakeClock();
   const board = new Board(deps ?? { ...throwingDeps(calls), wallNow: () => 7 }, { debounceMs: 0, ...opts });
+  /** board + sidebar (focused session) events */
   const log: string[] = [];
+  /** panel stream: `type:session` per message; activity deltas once per batch run */
+  const slog: string[] = [];
   const boards: BoardModel[] = [];
   const models: ViewModel[] = [];
-  const acts = new ActivityMirror();
-  board.onBoard((b) => { boards.push(b); log.push(`board:${b.focus}`); });
+  const msgs: SessionMessage[] = [];
+  const acts = new Map<string, ActivityMirror>();
+  board.onBoard((b) => { boards.push(b); log.push(`board:${b.focus}`); slog.push(`board:${b.focus}`); });
   board.onModel((vm) => { models.push(vm); log.push(`model:${vm.session?.sessionId ?? vm.mode}`); });
-  board.onActivities((d) => { acts.apply(d); log.push(`activities:${d.epoch}:${d.reset}`); });
   board.onSelect((k) => log.push(`select:${k}`));
+  board.onSession((m) => {
+    msgs.push(m);
+    const tag = `${m.type}:${m.session}`;
+    if (m.type === 'activities') {
+      if (!acts.has(m.session)) acts.set(m.session, new ActivityMirror());
+      acts.get(m.session)!.apply(m);
+    }
+    if (m.type !== 'activities' || slog.at(-1) !== tag) slog.push(tag);
+  });
   const mock = (scenario: string) => board.track({ kind: 'mock', scenario, clock });
-  return { board, calls, clock, log, boards, models, acts, mock, lastBoard: () => boards[boards.length - 1]!, lastModel: () => models[models.length - 1]! };
+  const actsOf = (id: string) => acts.get(id) ?? new ActivityMirror();
+  return { board, calls, clock, log, slog, msgs, boards, models, actsOf, mock, lastBoard: () => boards[boards.length - 1]!, lastModel: () => models[models.length - 1]! };
 }
 
 function liveDeps() {
@@ -44,15 +57,25 @@ describe('Board: tracking and focus', () => {
   it('one tracked session is the focus; its model, activities and selection are forwarded', () => {
     const h = harness();
     expect(h.mock('parallel-worktrees')).toBe(true);
-    expect(h.board.focus).toBe('mock:parallel-worktrees');
-    expect(h.lastBoard()).toMatchObject({ focus: 'mock:parallel-worktrees', panes: [{ id: 'mock:parallel-worktrees', mode: 'mock' }] });
-    expect(h.lastModel().session?.sessionId).toBe('mock:parallel-worktrees');
+    const id = 'mock:parallel-worktrees';
+    expect(h.board.focus).toBe(id);
+    expect(h.lastBoard()).toMatchObject({ focus: id, panes: [{ id, mode: 'mock' }] });
+    expect(h.lastModel().session?.sessionId).toBe(id);
     h.board.focused.replayHandle!.jumpToEnd();
-    expect(h.acts.rows().length).toBeGreaterThan(0);
+    expect(h.actsOf(id).rows().length).toBeGreaterThan(0);
     const key = h.lastModel().agents[0]!.key;
     h.board.focused.select(key);
-    expect(h.log[h.log.length - 1]).toBe(`select:${key}`);
+    expect(h.log.at(-1)).toBe(`select:${key}`);
+    expect(h.msgs.at(-1)).toEqual({ type: 'select', session: id, agentKey: key });
     expect(h.calls).toEqual([]);
+    h.board.dispose();
+  });
+
+  it('nothing tracked: the idle controller streams as IDLE_SESSION', () => {
+    const h = harness();
+    h.board.showIdle('error', 'boom');
+    expect(h.msgs.filter((m) => m.type === 'model').at(-1)).toMatchObject({ session: IDLE_SESSION, model: { mode: 'none', state: 'error' } });
+    expect(h.board.snapshot().map((m) => `${m.type}:${m.session}`)).toEqual(['model:', 'activities:', 'select:', 'inspect:']);
     h.board.dispose();
   });
 
@@ -60,44 +83,47 @@ describe('Board: tracking and focus', () => {
     const h = harness();
     h.mock('parallel-worktrees');
     h.log.length = 0;
+    h.slog.length = 0;
     h.mock('merge-detached');
     expect(h.board.focus).toBeNull();
     expect(h.board.focused.currentMode).toBe('none');
     expect(h.log).toEqual(['board:null']);
-    expect(h.board.resync()).toBeUndefined();
+    expect(h.slog).toEqual(['board:null']);
+    expect(h.board.snapshot()).toEqual([]);
     h.board.showIdle('error', 'x');
     expect(h.log).toEqual(['board:null']);
+    expect(h.slog).toEqual(['board:null']);
     expect(h.lastBoard().panes.map((p) => p.id)).toEqual(['mock:parallel-worktrees', 'mock:merge-detached']);
 
     h.log.length = 0;
+    h.slog.length = 0;
     h.board.setFocus('mock:merge-detached');
-    // board first, then the focused session's model, a fresh activity epoch and its selection
-    expect(h.log[0]).toBe('board:mock:merge-detached');
-    expect(h.log[1]).toBe('model:mock:merge-detached');
-    expect(h.log[2]).toMatch(/^activities:\d+:true$/);
-    expect(h.log[h.log.length - 1]).toBe('select:null');
+    // board first, then the focused session's model and selection (sidebar) / full data (panel)
+    expect(h.log).toEqual(['board:mock:merge-detached', 'model:mock:merge-detached', 'select:null']);
+    const s = 'mock:merge-detached';
+    expect(h.slog).toEqual(['board:mock:merge-detached', `model:${s}`, `activities:${s}`, `select:${s}`, `inspect:${s}`]);
+    expect(h.msgs.find((m) => m.type === 'activities' && m.session === s)).toMatchObject({ reset: true });
     h.board.dispose();
   });
 
-  it('activity epochs are board-wide and increase on every focus change; hidden sessions are not forwarded', () => {
+  it('only streamed sessions are forwarded, each with its own epoch and a reset when it starts streaming', () => {
     const h = harness();
     h.mock('parallel-worktrees');
     h.mock('merge-detached');
-    const epochs: number[] = [];
-    h.board.onActivities((d) => { if (d.reset) epochs.push(d.epoch); });
-    h.board.setFocus('mock:parallel-worktrees');
-    h.board.setFocus('mock:merge-detached');
-    h.board.setFocus('mock:parallel-worktrees');
-    expect(epochs).toHaveLength(3);
-    expect([...epochs].sort((a, b) => a - b)).toEqual(epochs);
-    expect(new Set(epochs).size).toBe(3);
+    const a = 'mock:parallel-worktrees';
+    const b = 'mock:merge-detached';
+    h.msgs.length = 0;
+    h.board.setFocus(a);
+    h.board.setFocus(b);
+    h.board.setFocus(a);
+    const resets = h.msgs.filter((m) => m.type === 'activities' && m.reset).map((m) => m.session);
+    expect(resets).toEqual([a, b, a]);
 
-    const before = h.acts.deltas.length;
-    h.board.replay('pause'); // merge-detached keeps playing in the background
+    h.msgs.length = 0;
+    h.board.replay('pause'); // merge-detached keeps playing in the background, unstreamed
     h.clock.advance(60_000);
-    const forwarded = h.acts.deltas.slice(before);
-    expect(forwarded.every((d) => d.epoch === h.acts.epoch)).toBe(true);
-    expect(h.acts.rows().every((r) => r.agentKey.includes('parallel-worktrees'))).toBe(true);
+    expect(h.msgs.every((m) => m.session === a)).toBe(true);
+    expect(h.actsOf(a).rows().every((r) => r.agentKey.includes('parallel-worktrees'))).toBe(true);
     h.board.dispose();
   });
 
@@ -200,6 +226,120 @@ describe('Board: tracking and focus', () => {
     const all = counts();
     expect(all.every((n, i) => n >= committed[i]!)).toBe(true);
     expect(all.some((n, i) => n > committed[i]!)).toBe(true);
+    h.board.dispose();
+  });
+});
+
+describe('Board: subscribed sessions', () => {
+  const A = 'mock:parallel-worktrees';
+  const B = 'mock:merge-detached';
+  const C = 'mock:windows-paths';
+  const types = (msgs: SessionMessage[], id: string) => msgs.filter((m) => m.session === id).map((m) => m.type).filter((t, i, a) => t !== 'activities' || a[i - 1] !== t);
+
+  it('subscribing sends the full data of newly added sessions only; removed ones stop streaming', () => {
+    const h = harness();
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    h.mock('windows-paths');
+    h.board.setFocus(A);
+    h.msgs.length = 0;
+    h.board.subscribe([B, A, 'mock:unknown']);
+    expect(new Set(h.msgs.map((m) => m.session))).toEqual(new Set([B])); // A is focused, already streamed; unknown ignored
+    expect(types(h.msgs, B)).toEqual(['model', 'activities', 'select', 'inspect']);
+
+    h.msgs.length = 0;
+    h.board.subscribe([B, C]);
+    expect(new Set(h.msgs.map((m) => m.session))).toEqual(new Set([C]));
+
+    h.msgs.length = 0;
+    h.board.subscribe([C]);
+    expect(h.msgs).toEqual([]);
+    h.clock.advance(60_000); // every replay keeps playing
+    expect(new Set(h.msgs.map((m) => m.session))).toEqual(new Set([A, C]));
+    expect(h.board.snapshot().map((m) => m.session).filter((x, i, a) => x !== a[i - 1])).toEqual([A, C]);
+    h.board.dispose();
+  });
+
+  it('board overview: subscribed sessions keep streaming; focusing one of them only echoes its inspect target', () => {
+    const h = harness();
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    h.board.subscribe([B]);
+    expect(h.board.snapshot().every((m) => m.session === B)).toBe(true);
+    h.msgs.length = 0;
+    h.board.setFocus(B);
+    expect(h.msgs).toEqual([{ type: 'inspect', session: B, target: null }]);
+    h.msgs.length = 0;
+    h.board.setFocus(A);
+    expect(new Set(h.msgs.map((m) => m.session))).toEqual(new Set([A]));
+    h.msgs.length = 0;
+    h.board.setFocus(null);
+    h.board.replay('step', undefined, B);
+    expect(h.msgs.length).toBeGreaterThan(0);
+    expect(h.msgs.every((m) => m.session === B)).toBe(true);
+    h.board.dispose();
+  });
+
+  it('caps at MAX_SUBSCRIBED; a subscribed id starts streaming once tracked and stops when untracked', () => {
+    const h = harness();
+    h.board.subscribe([C, ...Array.from({ length: MAX_SUBSCRIBED + 3 }, (_, i) => `x${i}`), A]);
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    expect(h.board.snapshot()).toEqual([]); // A is past the cap
+    h.msgs.length = 0;
+    h.mock('windows-paths');
+    expect(types(h.msgs, C)).toEqual(['model', 'activities', 'select', 'inspect']);
+    h.board.untrack(C);
+    h.msgs.length = 0;
+    h.clock.advance(60_000);
+    expect(h.msgs).toEqual([]);
+    h.board.dispose();
+  });
+
+  it('focusing an already streamed session echoes its inspect target', () => {
+    const h = harness();
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    h.board.subscribe([B]);
+    h.board.setInspect({ kind: 'agent', id: 'k' }, B);
+    h.msgs.length = 0;
+    h.board.setFocus(B);
+    expect(h.msgs).toEqual([{ type: 'inspect', session: B, target: { kind: 'agent', id: 'k' } }]);
+    h.msgs.length = 0;
+    h.board.setFocus(B);
+    expect(h.msgs).toEqual([]);
+    h.board.dispose();
+  });
+
+  it('switching the focused mock scenario sends nothing under the old id', () => {
+    const h = harness();
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    h.board.setFocus(B);
+    h.msgs.length = 0;
+    h.board.replay('scenario', 'windows-paths');
+    expect(h.msgs.some((m) => m.session === B)).toBe(false);
+    expect(h.msgs.filter((m) => m.type === 'model')).toMatchObject([{ session: C, model: { session: { sessionId: C } } }]);
+    h.msgs.length = 0;
+    h.board.replay('scenario', 'nope');
+    h.board.replay('scenario', 'parallel-worktrees'); // already on the board
+    expect(h.msgs).toEqual([]);
+    expect(h.board.tracked().map((t) => t.id)).toEqual([A, C]);
+    h.board.dispose();
+  });
+
+  it('inspect targets are stored and re-sent per session', () => {
+    const h = harness();
+    h.mock('parallel-worktrees');
+    h.mock('merge-detached');
+    h.board.setInspect({ kind: 'agent', id: 'x' }, B);
+    h.board.setInspect({ kind: 'agent', id: 'y' }); // board overview: no focused session
+    h.board.setInspect({ kind: 'agent', id: 'z' }, 'mock:unknown');
+    h.board.subscribe([A, B]);
+    expect(h.msgs.filter((m) => m.type === 'inspect').slice(-2)).toEqual([
+      { type: 'inspect', session: A, target: null },
+      { type: 'inspect', session: B, target: { kind: 'agent', id: 'x' } },
+    ]);
     h.board.dispose();
   });
 });

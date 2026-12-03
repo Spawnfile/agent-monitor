@@ -2,6 +2,7 @@
 // Raw fields used are documented in docs/VALIDATION.md (C3–C13). Never throws on input data.
 import { PREVIEW_CHARS } from '../shared/types';
 import type { ActivityView, AgentStatus, AgentView, Diagnostics, ToolCategory, ToolResultSummary, ToolResultView, ToolState } from '../shared/types';
+import { reportsCommitSha } from './commitReport';
 import type { CommitClaim, FileRef, SessionSnapshot, SourceOp } from '../monitor/contracts';
 import { LineSplitter, type LineRef } from './lines';
 import { sanitizeText } from '../shared/sanitize';
@@ -59,6 +60,8 @@ interface ResultFacts {
   source?: DetailSource;     // live: re-read on demand
   overlay?: DetailOverlay;
   claimLines?: { line: string; sha: string }[];
+  /** First output line that starts with a sha: a claim only when the command reports its commit (reportsCommitSha). */
+  headLine?: { line: string; sha: string };
   ts?: string;
   agentId?: string;       // Agent tool result → spawned agent id (C12)
   agentStatus?: string;   // Agent tool result status (C12)
@@ -463,6 +466,10 @@ function addToolResult(ctx: Ctx, b: Json, tur: Json | undefined, turText: string
       if (m[2]) (facts.claimLines ??= []).push({ line: own(m[0]), sha: own(m[2]) });
     }
   }
+  if (!facts.claimLines) {
+    const m = HEAD_OUT_RE.exec(claimText);
+    if (m?.[1]) facts.headLine = { line: own(m[0]), sha: own(m[1]) };
+  }
   const childId = str(tur?.agentId);
   if (childId) {
     facts.agentId = childId;
@@ -484,7 +491,11 @@ function attachResult(s: SessionState, act: ActivityInternal, f: ResultFacts): v
   if (f.ts) act.view.resultTs = f.ts;
   act.facts = f;
   touch(s, act);
-  if (f.claimLines && act.view.category === 'shell' && act.command && CLAIM_CMD_RE.test(act.command)) s.claimActs.push(act);
+  if (act.view.category === 'shell' && act.command) {
+    const failed = r.isError || (r.exitCode !== 'not-recorded' && r.exitCode !== 0);
+    if (f.headLine && !failed && reportsCommitSha(act.command)) f.claimLines = [f.headLine];
+    if (f.claimLines && CLAIM_CMD_RE.test(act.command)) s.claimActs.push(act);
+  }
   if (state === 'error') {
     const a = s.agents.get(act.view.agentKey);
     if (a) a.errorCount++;
@@ -611,6 +622,7 @@ function own(s: string): string {
 
 const CLAIM_CMD_RE = /\bgit\b[^\n]*\b(?:commit|merge)\b/;
 const CLAIM_OUT_RE = /^\[(detached HEAD|[^\]\s]+)(?: \(root-commit\))? ([0-9a-f]{7,40})\]/gm;
+const HEAD_OUT_RE = /^(?:commit )?([0-9a-f]{7,40})(?=\s|$)/m;
 
 export interface SnapshotOptions {
   /** false → `activities: []` and no per-row copy (use activityDelta for rows). Default true. */

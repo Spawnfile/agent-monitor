@@ -138,3 +138,41 @@ Use colour + small components (dots, bars, count pills, node borders) to cut tex
 Contract additions (manager): `AgentView.launchActivityId?` (id of the parent's Agent tool activity),
 `CommitView.attributions[].activityId?` (tool activity whose output proves the commit). The host returns the
 full prompt of an Agent launch as `command` in `activityDetail`.
+
+---
+
+# Phase 3 (user feedback after live smoke): panels per session
+
+User: "Can't I see two sessions' graphs at the same time? Not only the graph: every window of a session
+should be addable to the workspace, and each must show which session its data belongs to. Also a mini graph
+on the board."
+
+## 8. Session-bound panels
+
+- Every panel instance is bound to either **Focused session** (follows the switcher, today's behaviour) or a
+  **specific session id** (pinned). Binding lives in the dockview panel params and persists with the layout.
+- "Add panel" (Customize and a `+` in each group header): pick the panel type, then the session (Focused,
+  or any tracked session). Several instances of the same type are allowed (e.g. two Agent graphs side by side).
+- Every panel shows its session: the tab title is `<Panel>` plus a session label chip (short session title,
+  running dot); the panel header repeats it with the full title on hover. Pinned panels for a session that
+  is no longer tracked show "Session no longer tracked" with "Track again" / "Close".
+- Session identity without hue: a small index glyph per tracked session (1–6, assigned in tracking order,
+  stable while tracked), used on the tab chip, board pane header and switcher, so panels and panes can be
+  matched at a glance. Colour stays reserved for state.
+- Inspector: bound like any panel; a Focused-bound inspector follows the last node clicked in ANY panel and
+  shows that node's session label. A pinned inspector only takes clicks from panels of its session.
+- The webview tells the host which sessions it needs: `subscribe { sessions }` = the set of pinned sessions
+  in the current layout (focused is implicit). The host streams model/activities/select/inspect for those,
+  tagged with `session`. Webview keeps one store + one Ctx per session.
+
+## 9. Board mini graph
+
+- Each board pane draws a small, read-only SVG tree from BoardPane.agents (depth) and recentCommits:
+  lead → subagents, a commit dot under the agent that made it, running = signal, failed = red.
+  ~120px tall, scales with the pane; clicking a node opens that session focused with that node inspected.
+
+## 10. Check from the live smoke
+
+In the live run, the wt-a session's lead commit `8cc182a docs: add plan` did not appear on its board pane
+(the subagent commits did). Find out why (claim not detected? attribution? recentCommits filter?) and fix
+if it is ours.

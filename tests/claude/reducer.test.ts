@@ -302,6 +302,28 @@ describe('reducer: commit claims', () => {
     expect(snap.claims[0]!.cwd).toBe('/work/repo/.wt/a');
     expect(snap.claims[0]!.evidence).toContain('[feature/a 1a2b3c4]');
   });
+
+  it('quiet commit chained with && to rev-parse HEAD / log -1: the printed sha is the claim', () => {
+    const full = 'f'.repeat(8) + '0123456789abcdef0123456789abcdef';
+    const { snap } = run(chunk(jsonl(
+      toolUse('q1', 'Bash', { command: 'git add n.md && git commit -q -m "docs: n\n\nbody" && git log --oneline -1' }),
+      toolResult('q1', 'ok', { toolUseResult: { stdout: '1a2b3c4 docs: n', stderr: '' } }),
+      toolUse('q2', 'Bash', { command: 'git commit -q -m b && git rev-parse HEAD && git log --oneline -1' }),
+      toolResult('q2', `${full}\n${full.slice(0, 7)} b`),
+      toolUse('n1', 'Bash', { command: 'git commit -q -m c; git log --oneline -1' }),
+      toolResult('n1', 'ok', { toolUseResult: { stdout: '2b3c4d5 c', stderr: '' } }),
+      toolUse('n2', 'Bash', { command: 'git commit -q -m d && git log --oneline -5' }),
+      toolResult('n2', 'ok', { toolUseResult: { stdout: '3c4d5e6 d\n2b3c4d5 c', stderr: '' } }),
+      toolUse('n3', 'Bash', { command: 'git log --oneline -1' }),
+      toolResult('n3', 'ok', { toolUseResult: { stdout: '3c4d5e6 d', stderr: '' } }),
+      toolUse('n4', 'Bash', { command: 'git commit -q -m e && git rev-parse HEAD' }),
+      toolResult('n4', full, { isError: true }),
+    )));
+    expect(snap.claims.map(c => [c.sha, c.activityId])).toEqual([
+      ['1a2b3c4', `${SID}:tool:q1`],
+      [full, `${SID}:tool:q2`],
+    ]);
+  });
 });
 
 describe('reducer: CLI 2.1.333 shapes', () => {

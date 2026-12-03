@@ -1,26 +1,27 @@
 import { describe, it, expect } from 'vitest';
-import { routeWebviewMessage, type MessageTarget } from '../../src/monitor/routing';
+import { boardTarget, routeWebviewMessage, type MessageTarget } from '../../src/monitor/routing';
 import { mockController } from './helpers';
 import { FakeClock } from '../../src/monitor/fakeClock';
 import { Board, MAX_INSPECT_TARGETS, parseStoredInspects } from '../../src/monitor/board';
-import { DEFAULT_VIEW_PREFS, type InspectTarget } from '../../src/shared/types';
-import { throwingDeps } from './helpers';
+import { DEFAULT_VIEW_PREFS, MAX_SUBSCRIBED, type HostMessage, type InspectTarget, type ViewPrefs } from '../../src/shared/types';
+import { flush, throwingDeps } from './helpers';
 
 function recorder() {
   const log: unknown[][] = [];
   const t: MessageTarget = {
     ready: () => log.push(['ready']),
-    selectAgent: (k) => log.push(['selectAgent', k]),
-    commitDetail: (s) => log.push(['commitDetail', s]),
-    activityDetail: (id) => log.push(['activityDetail', id]),
-    loadMoreCommits: () => log.push(['loadMoreCommits']),
+    subscribe: (ids) => log.push(['subscribe', ids]),
+    selectAgent: (k, s) => log.push(['selectAgent', k, s]),
+    commitDetail: (sha, s) => log.push(['commitDetail', sha, s]),
+    activityDetail: (id, s) => log.push(['activityDetail', id, s]),
+    loadMoreCommits: (s) => log.push(['loadMoreCommits', s]),
     refresh: () => log.push(['refresh']),
-    replay: (a, v) => log.push(['replay', a, v]),
+    replay: (a, v, s) => log.push(['replay', a, v, s]),
     focusSession: (id) => log.push(['focusSession', id]),
     untrackSession: (id) => log.push(['untrackSession', id]),
-    trackSession: () => log.push(['trackSession']),
+    trackSession: (id) => log.push(['trackSession', id]),
     setPrefs: (p) => log.push(['setPrefs', p]),
-    inspect: (target) => log.push(['inspect', target]),
+    inspect: (target, s) => log.push(['inspect', target, s]),
   };
   return { t, log };
 }
@@ -46,13 +47,26 @@ describe('webview message routing', () => {
       { type: 'setPrefs', prefs: DEFAULT_VIEW_PREFS },
       { type: 'inspect', target: { kind: 'commit', id: 'abc1234' } },
       { type: 'inspect', target: null },
+      { type: 'subscribe', sessions: [] },
+      { type: 'subscribe', sessions: ['a', 'b'] },
+      { type: 'selectAgent', agentKey: 'k', session: 'a' },
+      { type: 'commitDetail', sha: 'abcdef1', session: 'a' },
+      { type: 'activityDetail', id: 'x', session: 'a' },
+      { type: 'loadMoreCommits', session: 'a' },
+      { type: 'replay', action: 'step', session: 'a' },
+      { type: 'inspect', target: null, session: 'a' },
+      { type: 'trackSession', id: 'gone' },
     ];
     for (const m of valid) expect(routeWebviewMessage(m, t)).toBe(true);
     expect(log).toEqual([
-      ['ready'], ['selectAgent', 's:a'], ['selectAgent', null], ['commitDetail', 'abcdef1'], ['refresh'], ['activityDetail', 'act-1'], ['loadMoreCommits'],
-      ['replay', 'play', undefined], ['replay', 'speed', 2], ['replay', 'scenario', 'empty'],
-      ['focusSession', 'mock:empty'], ['focusSession', null], ['untrackSession', 'abc'], ['trackSession'], ['setPrefs', DEFAULT_VIEW_PREFS],
-      ['inspect', { kind: 'commit', id: 'abc1234' }], ['inspect', null],
+      ['ready'], ['selectAgent', 's:a', undefined], ['selectAgent', null, undefined], ['commitDetail', 'abcdef1', undefined], ['refresh'],
+      ['activityDetail', 'act-1', undefined], ['loadMoreCommits', undefined],
+      ['replay', 'play', undefined, undefined], ['replay', 'speed', 2, undefined], ['replay', 'scenario', 'empty', undefined],
+      ['focusSession', 'mock:empty'], ['focusSession', null], ['untrackSession', 'abc'], ['trackSession', undefined], ['setPrefs', DEFAULT_VIEW_PREFS],
+      ['inspect', { kind: 'commit', id: 'abc1234' }, undefined], ['inspect', null, undefined],
+      ['subscribe', []], ['subscribe', ['a', 'b']],
+      ['selectAgent', 'k', 'a'], ['commitDetail', 'abcdef1', 'a'], ['activityDetail', 'x', 'a'], ['loadMoreCommits', 'a'],
+      ['replay', 'step', undefined, 'a'], ['inspect', null, 'a'], ['trackSession', 'gone'],
     ]);
   });
 
@@ -70,6 +84,9 @@ describe('webview message routing', () => {
       { type: 'setPrefs', prefs: { ...DEFAULT_VIEW_PREFS, sections: { ...DEFAULT_VIEW_PREFS.sections, agents: 'yes' } } },
       { type: 'inspect' }, { type: 'inspect', target: { kind: 'file', id: 'x' } }, { type: 'inspect', target: { kind: 'agent', id: '' } },
       { type: 'inspect', target: { kind: 'activity', id: 'x'.repeat(300) } },
+      { type: 'subscribe' }, { type: 'subscribe', sessions: 'a' }, { type: 'subscribe', sessions: [''] }, { type: 'subscribe', sessions: [3] },
+      { type: 'subscribe', sessions: Array.from({ length: MAX_SUBSCRIBED + 1 }, (_, i) => `s${i}`) },
+      { type: 'selectAgent', agentKey: null, session: '' }, { type: 'loadMoreCommits', session: 5 }, { type: 'replay', action: 'play', session: 'x'.repeat(300) },
     ];
     for (const m of invalid) expect(routeWebviewMessage(m, t)).toBe(false);
     expect(log).toEqual([]);
@@ -134,11 +151,11 @@ describe('webview message routing', () => {
     const clock = new FakeClock();
     for (const id of ['parallel-worktrees', 'merge-detached']) board.track({ kind: 'mock', scenario: id, clock });
     const log: string[] = [];
-    board.onModel(() => log.push('model'));
-    board.onActivities(() => { if (log.at(-1) !== 'activities') log.push('activities'); });
-    board.onSelect(() => log.push('select'));
-    board.onInspect((t) => log.push(`inspect:${t ? `${t.kind}:${t.id}` : null}`));
-    const target: MessageTarget = { ...recorder().t, focusSession: (id) => board.setFocus(id), untrackSession: (id) => board.untrack(id), inspect: (t) => board.setInspect(t) };
+    board.onSession((m) => {
+      if (m.type === 'inspect') log.push(`inspect:${m.target ? `${m.target.kind}:${m.target.id}` : null}`);
+      else if (m.type !== 'activities' || log.at(-1) !== 'activities') log.push(m.type);
+    });
+    const target: MessageTarget = { ...recorder().t, focusSession: (id) => board.setFocus(id), untrackSession: (id) => board.untrack(id), inspect: (t, s) => board.setInspect(t, s) };
 
     routeWebviewMessage({ type: 'inspect', target: { kind: 'agent', id: 'ignored' } }, target); // board overview: no session
     routeWebviewMessage({ type: 'focusSession', id: 'mock:parallel-worktrees' }, target);
@@ -176,5 +193,94 @@ describe('webview message routing', () => {
     expect(stored.at(-1)).toHaveLength(MAX_INSPECT_TARGETS - 1); // s5 evicted, mock id never stored
     expect(stored.at(-1)!.some(([id]) => id === 's5' || id.startsWith('mock:'))).toBe(false);
     board.dispose();
+  });
+
+  describe('boardTarget (panel)', () => {
+    const A = 'mock:parallel-worktrees';
+    const B = 'mock:merge-detached';
+    function setup() {
+      const board = new Board({ ...throwingDeps(), wallNow: () => 0 }, { debounceMs: 0 });
+      const clock = new FakeClock();
+      for (const id of ['parallel-worktrees', 'merge-detached']) board.track({ kind: 'mock', scenario: id, clock });
+      const posted: HostMessage[] = [];
+      const hostLog: string[] = [];
+      const host = { prefs: (): ViewPrefs => DEFAULT_VIEW_PREFS, setPrefs: () => hostLog.push('setPrefs'), trackSession: (id?: string) => hostLog.push(`track:${id}`), untrackSession: (id: string) => hostLog.push(`untrack:${id}`) };
+      const t = boardTarget(board, host, (m) => posted.push(m));
+      board.onBoard((b) => posted.push({ type: 'board', board: b }));
+      board.onSession((m) => posted.push(m));
+      const send = (m: unknown) => expect(routeWebviewMessage(m, t)).toBe(true);
+      const tags = () => posted.map((m) => ('session' in m ? `${m.type}:${m.session}` : m.type)).filter((x, i, a) => !x.startsWith('activities') || a[i - 1] !== x);
+      return { board, clock, posted, hostLog, send, tags };
+    }
+
+    it('ready: prefs, board, then model → activities → select → inspect per streamed session', () => {
+      const h = setup();
+      h.send({ type: 'focusSession', id: A });
+      h.send({ type: 'subscribe', sessions: [B] });
+      h.posted.length = 0;
+      h.send({ type: 'ready' });
+      expect(h.tags()).toEqual([
+        'prefs', 'board',
+        `model:${A}`, `activities:${A}`, `select:${A}`, `inspect:${A}`,
+        `model:${B}`, `activities:${B}`, `select:${B}`, `inspect:${B}`,
+      ]);
+      expect(h.posted.filter((m) => m.type === 'activities').every((m) => m.reset || m.rows.length)).toBe(true);
+      h.board.dispose();
+    });
+
+    it('messages with a session reach that session; without one the focused session', () => {
+      const h = setup();
+      h.send({ type: 'focusSession', id: A });
+      h.send({ type: 'subscribe', sessions: [B] });
+      h.board.resolve(B)!.c.replayHandle!.jumpToEnd();
+      const key = h.board.resolve(B)!.c.getModel().agents[0]!.key;
+      h.posted.length = 0;
+      h.send({ type: 'selectAgent', agentKey: key, session: B });
+      expect(h.board.resolve(B)!.c.selectedAgent).toBe(key);
+      expect(h.board.focused.selectedAgent).toBeNull();
+      expect(h.posted).toContainEqual({ type: 'select', session: B, agentKey: key });
+      h.send({ type: 'replay', action: 'speed', value: 4, session: B });
+      expect(h.board.resolve(B)!.c.getModel().replay!.speed).toBe(4);
+      expect(h.board.focused.getModel().replay!.speed).toBe(1);
+      h.send({ type: 'replay', action: 'speed', value: 2 });
+      expect(h.board.focused.getModel().replay!.speed).toBe(2);
+      h.send({ type: 'inspect', target: { kind: 'agent', id: key }, session: B });
+      expect(h.board.snapshot()).toContainEqual({ type: 'inspect', session: B, target: { kind: 'agent', id: key } });
+      h.posted.length = 0;
+      h.send({ type: 'selectAgent', agentKey: null, session: 'mock:unknown' });
+      h.send({ type: 'loadMoreCommits', session: 'mock:unknown' });
+      expect(h.posted).toEqual([]);
+      h.send({ type: 'untrackSession', id: B });
+      h.send({ type: 'trackSession', id: B });
+      h.send({ type: 'trackSession' });
+      expect(h.hostLog).toEqual([`untrack:${B}`, `track:${B}`, 'track:undefined']);
+      h.board.dispose();
+    });
+
+    it('detail replies carry the session they were asked for and are dropped once it is untracked', async () => {
+      const h = setup();
+      h.send({ type: 'focusSession', id: A });
+      h.board.resolve(B)!.c.replayHandle!.jumpToEnd();
+      h.board.focused.replayHandle!.jumpToEnd();
+      const sha = h.board.resolve(B)!.c.getModel().git.commits[0]!.sha;
+      const act = (h.board.snapshot().find((m) => m.type === 'activities' && m.session === A && m.rows.length) as Extract<HostMessage, { type: 'activities' }>).rows[0]!.id;
+      h.posted.length = 0;
+      h.send({ type: 'commitDetail', sha: sha.slice(0, 7), session: B });
+      h.send({ type: 'commitDetail', sha: 'abcdef1' });
+      h.send({ type: 'activityDetail', id: act });
+      await flush();
+      expect(h.posted.map((m) => [m.type, 'session' in m ? m.session : undefined])).toEqual([
+        ['commitDetail', B], ['commitDetail', A], ['activityDetail', A],
+      ]);
+      expect(h.posted[0]).toMatchObject({ sha: sha.slice(0, 7), text: expect.stringContaining(sha) });
+
+      h.posted.length = 0;
+      h.send({ type: 'commitDetail', sha: sha.slice(0, 7), session: B });
+      h.board.untrack(B);
+      h.posted.length = 0;
+      await flush();
+      expect(h.posted).toEqual([]);
+      h.board.dispose();
+    });
   });
 });

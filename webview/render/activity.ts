@@ -4,7 +4,7 @@
 import type { ActivityView, ToolResultSummary, ToolResultView } from '../../src/shared/types';
 import { h, cls, fmtTime, fmtDateTime, midText } from './dom';
 import { type Ctx, type Tab, agentLabel, agentLabelTail, agentName, shortAgentId, statusTag, toolStateTag, emptyNote } from './ctx';
-import { lowerBound, type Detail } from './store';
+import { lowerBound, type ActivityStore, type Detail } from './store';
 
 export const CATEGORIES = ['shell', 'read', 'write', 'edit', 'agent', 'search', 'web', 'mcp', 'other'] as const;
 /** Commands and paths keep their (most informative) tail visible; prose truncates at the end. */
@@ -155,12 +155,10 @@ interface Cached { a: ActivityView; sig: string; el: HTMLElement }
 let tlCache = new Map<string, Cached>();
 let termCache = new Map<string, Cached>();
 
-/** Drop cached row elements (epoch change). */
-export function resetRowCaches(): void {
-  tlCache = new Map();
-  termCache = new Map();
-  fc = null;
-}
+/** Row elements and filter results of one activity panel instance. A DOM row can live in one panel only, so
+ *  every instance keeps its own; they are dropped when the panel shows another store or a new epoch. */
+interface RowCaches { store: ActivityStore; epoch: number; tl: Map<string, Cached>; term: Map<string, Cached>; fc: FilterCache | null }
+const owners = new WeakMap<object, RowCaches>();
 
 function cachedEl(cache: Map<string, Cached>, next: Map<string, Cached>, a: ActivityView, sig: string, build: () => HTMLElement): HTMLElement {
   const c = cache.get(a.id);
@@ -329,9 +327,19 @@ function emptyState(ctx: Ctx, tab: Tab): HTMLElement {
   return h('div', { class: 'tab-body', id: `panel-${tab}`, role: 'tabpanel', 'aria-labelledby': `tab-${tab}` }, note);
 }
 
-export function renderActivity(ctx: Ctx, opts: { defer?: boolean } = {}): HTMLElement {
+/** `owner`: the panel instance the rows belong to. */
+export function renderActivity(ctx: Ctx, owner: object, opts: { defer?: boolean } = {}): HTMLElement {
+  let c = owners.get(owner);
+  if (!c || c.store !== ctx.store || c.epoch !== ctx.store.epoch) {
+    c = { store: ctx.store, epoch: ctx.store.epoch, tl: new Map(), term: new Map(), fc: null };
+    owners.set(owner, c);
+  }
+  tlCache = c.tl; termCache = c.term; fc = c.fc;
   deferRows = !!opts.defer;
-  try { return buildActivity(ctx); } finally { deferRows = false; }
+  try { return buildActivity(ctx); } finally {
+    deferRows = false;
+    c.tl = tlCache; c.term = termCache; c.fc = fc;
+  }
 }
 
 function renderFilters(ctx: Ctx): HTMLElement {

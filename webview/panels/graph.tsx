@@ -1,7 +1,7 @@
 // "Agent graph" panel: lead agent on top, subagents below, and under each agent its terminal runs and
 // commits. Click or Enter on a node shows it in the Inspector (ctx.setInspect).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ReactFlow, ReactFlowProvider, Panel, useReactFlow } from '@xyflow/react';
+import { ReactFlow, ReactFlowProvider, Panel, useReactFlow, type Viewport } from '@xyflow/react';
 import { buildAgentGraph, FOLD_CATS, agentNodeId, commitNodeId, terminalNodeId, type GraphNodeData } from '../../src/shared/agentGraph';
 import type { Ctx, InspectTarget } from '../render/ctx';
 import { placeNodes, NODE_W, nodeHeight, type XY } from '../graph/layout';
@@ -10,6 +10,7 @@ import { mountReact } from '../graph/mount';
 import { useTween } from '../graph/tween';
 import { activityIndex } from '../graph/activityIndex';
 import { edgeTypes, type FlowEdge } from '../graph/edges';
+import { sessionKey } from '../graph/session';
 
 const reducedMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LABEL_MAX = 44;
@@ -33,7 +34,10 @@ function nodeIdOf(t: InspectTarget | null): string | null {
   return t.kind === 'agent' ? agentNodeId(t.id) : t.kind === 'commit' ? commitNodeId(t.id) : terminalNodeId(t.id);
 }
 
-function GraphView({ ctx }: { ctx: Ctx }) {
+/** Viewports of the sessions this panel has shown, so switching back restores where the user was. */
+type Views = Map<string, Viewport>;
+
+function GraphView({ ctx, sid, views }: { ctx: Ctx; sid: string; views: Views }) {
   const rf = useReactFlow<FlowNode, FlowEdge>();
   const { agents, git } = ctx.model;
   const version = ctx.store.version;
@@ -104,6 +108,7 @@ function GraphView({ ctx }: { ctx: Ctx }) {
     const { x, y, zoom } = rf.getViewport();
     const sx = p.x * zoom + x, sy = p.y * zoom + y;
     if (sx >= 0 && sy >= 0 && sx + NODE_W * zoom <= el.clientWidth && sy + nodeHeight(n.data) * zoom <= el.clientHeight) return;
+    userMoved.current = true;
     void rf.setCenter(p.x + NODE_W / 2, p.y + nodeHeight(n.data) / 2, { zoom, duration: reducedMotion() ? 0 : 300 });
   }, [selectedId]);
 
@@ -126,10 +131,11 @@ function GraphView({ ctx }: { ctx: Ctx }) {
     const p = pos.current.get(followId);
     const n = graph.nodes.find((x) => x.id === followId);
     if (!p || !n) return;
+    userMoved.current = true;
     void rf.setCenter(p.x + NODE_W / 2, p.y + nodeHeight(n.data) / 2, { zoom: Math.max(rf.getZoom(), 0.8), duration: reducedMotion() ? 0 : 400 });
   }, [follow, followId]);
 
-  const fit = (): void => { void rf.fitView({ padding: 0.12, duration: reducedMotion() ? 0 : 300, maxZoom: 1.2 }); };
+  const fit = (): void => { userMoved.current = true; void rf.fitView({ padding: 0.12, duration: reducedMotion() ? 0 : 300, maxZoom: 1.2 }); };
 
   // First view (also when the panel is opened again): the whole tree if it fits at FIT_ZOOM_MIN or more,
   // else zoom ANCHOR_ZOOM with the lead at the top left. Waits until the panel has a size.
@@ -143,13 +149,30 @@ function GraphView({ ctx }: { ctx: Ctx }) {
     return () => ro.disconnect();
   }, [agents.length > 0]);
   const [placed, setPlaced] = useState(false); // hides the canvas until the first view is set
-  const placedFor = useRef<string | null>(null); // root node id the view was placed for (new session = new root)
+  const placedFor = useRef<string | null>(null); // root node id the view was placed for (new root = new view)
+  const placedSize = useRef(0); // panel size the first view was computed for
+  const userMoved = useRef(false); // the user panned / zoomed since the first view
   useEffect(() => {
     const el = wrap.current;
     const root = graph.nodes[0];
-    if (!ready || !root || placedFor.current === root.id || !el || !size) return;
+    if (!ready || !root || !el || !size) return;
+    // Place once per root; place again when the panel's real size arrives (dock layout settles in steps)
+    // as long as the user has not moved the view yet.
+    const newRoot = placedFor.current !== root.id;
+    if (!newRoot && (size === placedSize.current || userMoved.current)) return;
+    const first = placedFor.current === null;
     placedFor.current = root.id;
+    placedSize.current = size;
+    if (newRoot) userMoved.current = false;
     setPlaced(true);
+    const saved = first ? views.get(sid) : undefined;
+    if (saved) { userMoved.current = true; void rf.setViewport(saved); return; }
+    initialView(el, root.id);
+  }, [ready, size, graph, target]);
+
+  // The whole tree if it fits at FIT_ZOOM_MIN or more, else its full width from the top, else zoom ANCHOR_ZOOM
+  // with the lead at the top left.
+  function initialView(el: HTMLElement, rootId: string): void {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of graph.nodes) {
       const p = target.get(n.id) ?? ORIGIN;
@@ -157,21 +180,27 @@ function GraphView({ ctx }: { ctx: Ctx }) {
       x1 = Math.max(x1, p.x + NODE_W); y1 = Math.max(y1, p.y + nodeHeight(n.data));
     }
     const w = el.clientWidth - 2 * MARGIN, h = el.clientHeight - 2 * MARGIN;
-    const fit = Math.min(1, w / (x1 - x0), h / (y1 - y0));
-    if (fit >= FIT_ZOOM_MIN) {
-      void rf.setViewport({ zoom: fit, x: MARGIN + (w - (x1 - x0) * fit) / 2 - x0 * fit, y: MARGIN + (h - (y1 - y0) * fit) / 2 - y0 * fit });
+    const z = Math.min(1, w / (x1 - x0), h / (y1 - y0));
+    if (z >= FIT_ZOOM_MIN) {
+      void rf.setViewport({ zoom: z, x: MARGIN + (w - (x1 - x0) * z) / 2 - x0 * z, y: MARGIN + (h - (y1 - y0) * z) / 2 - y0 * z });
       return;
     }
-    const r = target.get(root.id) ?? ORIGIN;
+    // Too tall: fit the width and start at the top, so every column is in view and the rest scrolls.
+    const zw = Math.min(1, w / (x1 - x0));
+    if (zw >= FIT_ZOOM_MIN) {
+      void rf.setViewport({ zoom: zw, x: MARGIN + (w - (x1 - x0) * zw) / 2 - x0 * zw, y: MARGIN - y0 * zw });
+      return;
+    }
+    const r = target.get(rootId) ?? ORIGIN;
     void rf.setViewport({ zoom: ANCHOR_ZOOM, x: MARGIN - r.x * ANCHOR_ZOOM, y: MARGIN + 8 - r.y * ANCHOR_ZOOM });
-  }, [ready, size, graph, target]);
+  }
 
   if (!agents.length) {
     return <div className="graph-empty">No agents in this session yet. The graph fills in when the lead agent starts working.</div>;
   }
 
   return (
-    <div className="agent-graph-wrap" ref={wrap} onKeyDown={onKeyDown}>
+    <div className="agent-graph-wrap" ref={wrap} onKeyDown={onKeyDown} style={placed ? undefined : { visibility: 'hidden' }}>
       <ReactFlow<FlowNode, FlowEdge>
         nodes={nodes}
         edges={edges}
@@ -179,6 +208,8 @@ function GraphView({ ctx }: { ctx: Ctx }) {
         edgeTypes={edgeTypes}
         nodesDraggable={false}
         onInit={() => setReady(true)}
+        onMoveStart={(e) => { if (e) userMoved.current = true; }}
+        onMoveEnd={(_, vp) => { if (userMoved.current) views.set(sid, vp); }}
         onNodeClick={(_, n) => inspect(n.data.g)}
         nodesConnectable={false}
         elementsSelectable
@@ -230,7 +261,14 @@ export const panel = {
   title: 'Agent graph',
   create(el: HTMLElement, ctx: Ctx) {
     el.classList.add('graph-panel');
-    const m = mountReact(el, () => <ReactFlowProvider><GraphView ctx={ctx} /></ReactFlowProvider>);
+    // Own React root per panel instance: two graph panels never share state. When the Ctx switches sessions
+    // in place the graph remounts under a new key, so positions, tweens and the first-view rule start fresh;
+    // the viewport of each session this panel showed is kept in `views`.
+    const views: Views = new Map();
+    const m = mountReact(el, () => {
+      const sid = sessionKey(ctx);
+      return <ReactFlowProvider key={sid}><GraphView ctx={ctx} sid={sid} views={views} /></ReactFlowProvider>;
+    });
     return {
       update: m.update,
       dispose() { m.dispose(); el.classList.remove('graph-panel'); },

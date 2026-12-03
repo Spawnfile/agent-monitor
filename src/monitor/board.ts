@@ -1,9 +1,10 @@
 // Multi-session board: one MonitorController per tracked session (at most MAX_TRACKED), the BoardModel built from
-// all of them, and a focus. Model, selection and activity events of the focused session are forwarded, so the panel
-// and the sidebar use the board like a single controller. With no focused session an idle controller (mode 'none')
-// stands in. No `vscode` import: every side effect goes through the injected ControllerDeps.
-import { isWebviewMessage, type AgentView, type BoardAgent, type BoardModel, type BoardPane, type BoardWorktree, type InspectTarget, type SessionInfo, type SourceMode, type ViewModel, type WorktreeScope } from '../shared/types';
-import { DEFAULT_DEBOUNCE_MS, MonitorController, type ActivityDelta, type ControllerDeps, type ControllerOptions, type IdleState, type PaneData } from './controller';
+// all of them, and a focus. The sidebar follows the focused session (onModel / onSelect); the panel gets
+// session-tagged model / activities / select / inspect messages for the focused session plus the subscribed ones
+// (onSession). With nothing tracked an idle controller (mode 'none', session IDLE_SESSION) stands in.
+// No `vscode` import: every side effect goes through the injected ControllerDeps.
+import { MAX_SUBSCRIBED, isWebviewMessage, type AgentView, type BoardAgent, type BoardModel, type BoardPane, type BoardWorktree, type HostMessage, type InspectTarget, type SessionInfo, type SourceMode, type ViewModel, type WorktreeScope } from '../shared/types';
+import { DEFAULT_DEBOUNCE_MS, MonitorController, type ControllerDeps, type ControllerOptions, type IdleState, type PaneData } from './controller';
 import type { ReplayClock } from '../mock/replay';
 import { getScenario } from '../mock/scenarios';
 import { agentLabel, buildAgentTree } from './treeModel';
@@ -12,6 +13,8 @@ import { worktreeName } from '../shared/glance';
 
 export const MAX_TRACKED = 6;
 export const MAX_INSPECT_TARGETS = 50;
+/** `session` of the idle controller's messages (nothing tracked); never a BoardPane id. */
+export const IDLE_SESSION = '';
 const RECENT_COMMITS = 3;
 
 export type TrackSource =
@@ -21,6 +24,8 @@ export type TrackSource =
 export interface TrackedSession { id: string; mode: SourceMode; auto: boolean }
 
 type ReplayAction = Parameters<MonitorController['replayControl']>[0];
+
+export type SessionMessage = Extract<HostMessage, { type: 'model' | 'activities' | 'select' | 'inspect' }>;
 
 interface Entry { id: string; mode: SourceMode; auto: boolean; c: MonitorController; vm: ViewModel; unsubs: (() => void)[] }
 
@@ -120,13 +125,14 @@ export class Board {
   private opts: ControllerOptions;
   private readonly debounceMs: number;
   private boardTimer: unknown;
-  private epoch = 0;
-  private epochOf: { c: MonitorController; epoch: number } | undefined;
+  /** Latest `subscribe` list (deduped, capped); ids not tracked are skipped when streaming. */
+  private subscribed: string[] = [];
+  /** Sessions whose data the panel currently receives: the focused one plus the tracked subscribed ones. */
+  private streaming = new Set<string>([IDLE_SESSION]);
   private readonly modelListeners = new Set<(vm: ViewModel) => void>();
   private readonly selectListeners = new Set<(key: string | null) => void>();
-  private readonly activityListeners = new Set<(d: ActivityDelta) => void>();
+  private readonly sessionListeners = new Set<(m: SessionMessage) => void>();
   private readonly boardListeners = new Set<(b: BoardModel) => void>();
-  private readonly inspectListeners = new Set<(t: InspectTarget | null) => void>();
   private readonly inspectStoreListeners = new Set<(entries: [string, InspectTarget][]) => void>();
   /** Last inspect target per session id, oldest first (at most MAX_INSPECT_TARGETS). */
   private readonly inspects = new Map<string, InspectTarget>();
@@ -157,12 +163,13 @@ export class Board {
     return this.entries.map((e) => ({ id: e.id, mode: e.mode, auto: e.auto }));
   }
 
+  /** Model of the focused session (sidebar). */
   onModel(fn: (vm: ViewModel) => void): () => void { return add(this.modelListeners, fn); }
+  /** Selection of the focused session (sidebar). */
   onSelect(fn: (key: string | null) => void): () => void { return add(this.selectListeners, fn); }
-  onActivities(fn: (d: ActivityDelta) => void): () => void { return add(this.activityListeners, fn); }
+  /** Session-tagged messages of every streamed session; a session that starts streaming gets its full data first. */
+  onSession(fn: (m: SessionMessage) => void): () => void { return add(this.sessionListeners, fn); }
   onBoard(fn: (b: BoardModel) => void): () => void { return add(this.boardListeners, fn); }
-  /** Inspect target of the newly focused session, after its model, activities and selection. */
-  onInspect(fn: (t: InspectTarget | null) => void): () => void { return add(this.inspectListeners, fn); }
   /** Persistable live-session inspect targets, after every change. */
   onInspectStore(fn: (entries: [string, InspectTarget][]) => void): () => void { return add(this.inspectStoreListeners, fn); }
 
@@ -177,14 +184,35 @@ export class Board {
     return (f !== null && this.inspects.get(f)) || null;
   }
 
-  /** Stores the webview's inspect target for the focused session. Ignored on the board overview. */
-  setInspect(target: InspectTarget | null): void {
-    const f = this.focus;
-    if (f === null || !this.has(f)) return;
-    this.inspects.delete(f);
-    if (target) this.inspects.set(f, { kind: target.kind, id: target.id });
+  /** Stores the webview's inspect target for `session` (default: the focused one). Untracked sessions are ignored. */
+  setInspect(target: InspectTarget | null, session?: string): void {
+    const id = session ?? this.focus;
+    if (id === null || !this.has(id)) return;
+    this.inspects.delete(id);
+    if (target) this.inspects.set(id, { kind: target.kind, id: target.id });
     this.trimInspects();
     this.storeInspects();
+  }
+
+  /**
+   * The session a webview message is for: `session` if tracked, else the focused one when `session` is absent.
+   * Undefined for an untracked id. The board overview resolves to the idle controller.
+   */
+  resolve(session?: string): { id: string; c: MonitorController } | undefined {
+    if (session === undefined) return { id: this.focus ?? IDLE_SESSION, c: this.focused };
+    const e = this.entries.find((x) => x.id === session);
+    return e && { id: e.id, c: e.c };
+  }
+
+  /** Replaces the subscribed session list (the panel's pinned sessions). Newly streamed sessions get their full data. */
+  subscribe(ids: string[]): void {
+    this.subscribed = [...new Set(ids)].slice(0, MAX_SUBSCRIBED);
+    this.restream();
+  }
+
+  /** Full data of every streamed session, in streaming order (for a webview that just became ready). */
+  snapshot(): SessionMessage[] {
+    return [...this.streaming].flatMap((id) => this.fullData(id));
   }
 
   /**
@@ -253,21 +281,28 @@ export class Board {
     for (const e of this.entries) e.c.refresh();
   }
 
-  /** Replay control of the focused session. Switching its scenario re-keys the pane (refused if already tracked). */
-  replay(action: ReplayAction, value?: string | number): void {
-    const e = this.entries.find((x) => x.c === this.shown);
-    const c = this.focused;
+  /**
+   * Replay control of `session` (default: the focused one). Switching a scenario re-keys the pane (refused if that
+   * scenario is already tracked).
+   */
+  replay(action: ReplayAction, value?: string | number, session?: string): void {
+    const r = this.resolve(session);
+    if (!r) return;
+    const e = this.entries.find((x) => x.c === r.c);
     if (action === 'scenario' && e?.mode === 'mock') {
-      if (this.entries.some((x) => x !== e && x.id === `mock:${String(value)}`)) return;
-      e.c.replayControl(action, value);
-      const id = `mock:${e.c.scenarioId}`;
+      if (typeof value !== 'string' || !getScenario(value)) return;
+      const id = `mock:${value}`;
+      if (this.entries.some((x) => x !== e && x.id === id)) return;
+      // Re-key before switching: the new scenario's first model must not go out under the old id.
       this.inspects.delete(e.id);
       if (this.focusId === e.id) this.focusId = id;
       e.id = id;
+      e.c.replayControl(action, value);
       this.scheduleBoard();
+      this.restream();
       return;
     }
-    c.replayControl(action, value);
+    r.c.replayControl(action, value);
   }
 
   getBoard(): BoardModel {
@@ -283,17 +318,6 @@ export class Board {
     };
   }
 
-  /**
-   * Full state of the focused session for a (re)loaded webview: model, all activity rows (new epoch), selection.
-   * Undefined on the board overview, which has no session model.
-   */
-  resync(): { model: ViewModel; activities: ActivityDelta[]; select: string | null } | undefined {
-    const c = this.shown;
-    if (!c) return undefined;
-    this.epochOf = undefined;
-    return { model: c.getModel(), activities: c.activityResync().map((d) => this.mapEpoch(c, d)), select: c.selectedAgent };
-  }
-
   dispose(): void {
     for (const e of this.entries) this.drop(e);
     this.entries = [];
@@ -303,13 +327,13 @@ export class Board {
     this.boardTimer = undefined;
     this.modelListeners.clear();
     this.selectListeners.clear();
-    this.activityListeners.clear();
+    this.sessionListeners.clear();
     this.boardListeners.clear();
-    this.inspectListeners.clear();
     this.inspectStoreListeners.clear();
   }
 
   private wire(c: MonitorController, e?: Entry): (() => void)[] {
+    const id = (): string => e?.id ?? IDLE_SESSION;
     return [
       c.onModel((vm) => {
         if (e) {
@@ -317,16 +341,44 @@ export class Board {
           this.scheduleBoard();
         }
         if (c === this.shown) for (const l of [...this.modelListeners]) l(vm);
+        if (this.streaming.has(id())) this.emit({ type: 'model', session: id(), model: vm });
       }),
       c.onSelect((key) => {
         if (c === this.shown) for (const l of [...this.selectListeners]) l(key);
+        if (this.streaming.has(id())) this.emit({ type: 'select', session: id(), agentKey: key });
       }),
       c.onActivities((d) => {
-        if (c !== this.shown) return;
-        const m = this.mapEpoch(c, d);
-        for (const l of [...this.activityListeners]) l(m);
+        if (this.streaming.has(id())) this.emit({ type: 'activities', session: id(), ...d });
       }),
     ];
+  }
+
+  private emit(m: SessionMessage): void {
+    for (const l of [...this.sessionListeners]) l(m);
+  }
+
+  /** Model, all activity rows (reset), selection and stored inspect target of a streamed session. */
+  private fullData(id: string): SessionMessage[] {
+    const c = id === IDLE_SESSION ? this.idle : this.entries.find((e) => e.id === id)?.c;
+    if (!c) return [];
+    return [
+      { type: 'model', session: id, model: c.getModel() },
+      ...c.activityResync().map((d): SessionMessage => ({ type: 'activities', session: id, ...d })),
+      { type: 'select', session: id, agentKey: c.selectedAgent },
+      { type: 'inspect', session: id, target: this.inspects.get(id) ?? null },
+    ];
+  }
+
+  /** Recomputes the streamed sessions; each newly streamed one gets its full data. Returns those. */
+  private restream(): string[] {
+    const next = new Set<string>();
+    if (this.shown === this.idle) next.add(IDLE_SESSION);
+    else if (this.focus !== null) next.add(this.focus);
+    for (const id of this.subscribed) if (this.has(id)) next.add(id);
+    const added = [...next].filter((id) => !this.streaming.has(id));
+    this.streaming = next;
+    for (const id of added) for (const m of this.fullData(id)) this.emit(m);
+    return added;
   }
 
   private drop(e: Entry): void {
@@ -334,18 +386,10 @@ export class Board {
     e.c.dispose();
   }
 
-  /** Controllers number their activity epochs independently; the webview sees one board-wide sequence. */
-  private mapEpoch(c: MonitorController, d: ActivityDelta): ActivityDelta {
-    if (this.epochOf?.c !== c || this.epochOf.epoch !== d.epoch) {
-      this.epoch++;
-      this.epochOf = { c, epoch: d.epoch };
-    }
-    return { ...d, epoch: this.epoch };
-  }
-
   /**
-   * After any track/untrack/focus change: a new focused controller gets the board now, then a full resync.
-   * The board overview (2+ panes, no focus) forwards nothing.
+   * After any track/untrack/focus change. A new focused controller: the board goes out now, then the sidebar gets
+   * its model and selection, and the session starts streaming unless it already was. The board overview (2+ panes,
+   * no focus) has no focused controller; subscribed sessions keep streaming.
    */
   private refocus(): void {
     const f = this.focus;
@@ -354,17 +398,19 @@ export class Board {
     else if (this.entries.length >= 2) target = null;
     if (target === this.shown) {
       this.scheduleBoard();
+      this.restream();
       return;
     }
     this.shown = target;
     this.flushBoard();
-    const r = this.resync();
-    if (!r) return;
-    for (const l of [...this.modelListeners]) l(r.model);
-    for (const d of r.activities) for (const l of [...this.activityListeners]) l(d);
-    for (const l of [...this.selectListeners]) l(r.select);
-    const t = this.inspectTarget;
-    for (const l of [...this.inspectListeners]) l(t);
+    if (target) {
+      const model = target.getModel();
+      for (const l of [...this.modelListeners]) l(model);
+      for (const l of [...this.selectListeners]) l(target.selectedAgent);
+    }
+    const added = this.restream();
+    // An already streamed session got no full data: echo its inspect target (e.g. picked on the board before focusing).
+    if (f !== null && !added.includes(f)) this.emit({ type: 'inspect', session: f, target: this.inspects.get(f) ?? null });
   }
 
   private trimInspects(): void {

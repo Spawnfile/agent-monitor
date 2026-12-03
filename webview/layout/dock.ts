@@ -2,6 +2,9 @@
 // join as a tab), resize with sashes, collapse, maximize, close and add back from Customize view.
 // The arrangement is saved as dockview JSON in ViewPrefs.layout; under NARROW_PX it becomes one column of tabs
 // (not saved) and the wide arrangement comes back when there is room again.
+// Every panel instance is bound to a session (params.session): 'focus' follows the switcher, any other value is a
+// pinned session id. The first instance of a type has the type as its id (the one Customize switches on and
+// off); more instances get `<type>~<n>`.
 import {
   createDockview, DefaultTab,
   type DockviewApi, type DockviewGroupPanel, type DockviewTheme, type GroupPanelPartInitParameters, type IContentRenderer,
@@ -9,7 +12,7 @@ import {
 } from 'dockview-core';
 import { MAX_LAYOUT_CHARS } from '../../src/shared/types';
 import type { Ctx } from '../render/ctx';
-import { h, icon } from '../render/dom';
+import { h, icon, cls } from '../render/dom';
 import { PANEL_BY_ID } from '../panels';
 import type { PanelInstance } from '../panels/types';
 
@@ -41,8 +44,35 @@ export type MoveTo = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
 export type TabBadge = { tone: 'signal' | 'attn' | 'err' | 'quiet'; count?: number; label: string } | null;
 
+/** 'focus' = follows the focused session; anything else is a pinned session id. */
+export type Binding = string;
+export const FOCUS: Binding = 'focus';
+/** Dockview panel params. `title`: the pinned session's title when the panel was added (for the placeholder). */
+export interface PanelParams { session?: Binding; title?: string }
+
+export const typeOf = (id: string): string => id.split('~')[0]!;
+export const isPrimary = (id: string): boolean => !id.includes('~');
+export const bindingOf = (params: unknown): Binding => {
+  const b = (params as PanelParams | undefined)?.session;
+  return typeof b === 'string' && b ? b : FOCUS;
+};
+
+/** What a panel instance shows: its session's Ctx, or a note in its place. */
+export type PanelSource = { ctx: Ctx; sid: string } | { note: HTMLElement };
+
+export interface PanelRef { id: string; type: string; binding: Binding; title?: string; close(): void }
+
 export interface DockOpts {
-  ctx: Ctx;
+  /** The Ctx (or a note: session loading, unreadable, no longer tracked) for one panel instance. */
+  source(p: PanelRef): PanelSource;
+  /** The Ctx has changes its panels have not seen yet. */
+  dirty(ctx: Ctx): boolean;
+  /** Status mark and session chip for a tab. */
+  tabInfo(p: PanelRef): { badge: TabBadge; chip: HTMLElement | null };
+  /** Content of the "Add panel" popover of a group header; onAdd puts the new panel into that group. */
+  addPicker(onAdd: (type: string, binding: Binding) => void): HTMLElement;
+  /** The user picked a panel in a group's "Add panel" popover. */
+  onAdd(type: string, binding: Binding, group: DockviewGroupPanel): void;
   /** The Sessions panel makes sense only with 2+ tracked sessions. */
   boardAvailable(): boolean;
   /** Section on/off as the user last chose it (Board is not a section). */
@@ -66,9 +96,8 @@ const theme: DockviewTheme = {
 
 export class Dock {
   readonly api: DockviewApi;
-  private readonly instances = new Map<string, { inst: PanelInstance; visible: () => boolean; stale: boolean }>();
+  private readonly instances = new Map<string, Slot>();
   private readonly tabs = new Map<string, BadgeTab>();
-  private badges = new Map<string, TabBadge>();
   /** Programmatic change in progress: closes are not the user's, layout changes are not saved. */
   private quiet = 0;
   private narrow = false;
@@ -90,13 +119,13 @@ export class Dock {
       disableFloatingGroups: true,
       singleTabMode: 'default',
       noPanelsOverlay: 'emptyGroup',
-      createComponent: (opt) => this.content(opt.name),
-      createTabComponent: (opt) => this.tab(opt.name),
+      createComponent: (opt) => this.content(opt.id, opt.name),
+      createTabComponent: (opt) => this.tab(opt.id, opt.name),
       createRightHeaderActionComponent: (group) => new GroupActions(group, this),
       createWatermarkComponent: () => ({ element: h('div', { class: 'dock-empty' }, 'Every panel is closed. Open Customize to add one.'), init() {} }),
     });
     this.api.onDidRemovePanel((p) => {
-      this.instances.get(p.id)?.inst.dispose();
+      this.instances.get(p.id)?.inst?.dispose();
       this.instances.delete(p.id);
       this.tabs.delete(p.id);
       const neighbour = p.api.group?.panels.find((x) => x.id !== p.id);
@@ -118,16 +147,85 @@ export class Dock {
 
   ids(): Set<string> { return new Set(this.api.panels.map((p) => p.id)); }
 
-  /** Re-render every mounted panel; hidden tabs catch up when they are shown. */
+  /** Panel types in the layout. */
+  types(): Set<string> { return new Set(this.api.panels.map((p) => typeOf(p.id))); }
+
+  /** Every panel instance with its binding (in narrow mode: the saved wide arrangement's). */
+  panels(): PanelRef[] {
+    if (this.narrow && this.wide) {
+      return Object.entries(this.wide.panels).map(([id, s]) => this.ref(id, (s as { params?: unknown }).params));
+    }
+    return this.api.panels.map((p) => this.ref(p.id, p.params));
+  }
+
+  private ref(id: string, params: unknown): PanelRef {
+    const title = (params as PanelParams | undefined)?.title;
+    return {
+      id, type: typeOf(id), binding: bindingOf(params), ...(typeof title === 'string' ? { title } : {}),
+      close: () => this.api.getPanel(id)?.api.close(),
+    };
+  }
+
+  /** Re-render the panels whose session changed; hidden tabs catch up when they are shown. Tabs are refreshed. */
   updateAll(): void {
     for (const rec of this.instances.values()) {
+      const created = this.mount(rec);
+      if (!rec.inst || !rec.ctx) continue;
+      if (!created && !this.o.dirty(rec.ctx)) continue;
       if (rec.visible()) { rec.stale = false; rec.inst.update(); } else rec.stale = true;
+    }
+    for (const [id, tab] of this.tabs) {
+      const p = this.api.getPanel(id);
+      if (!p) continue;
+      const info = this.o.tabInfo(this.ref(id, p.params));
+      tab.setBadge(info.badge);
+      tab.setChip(info.chip);
     }
   }
 
-  setBadges(next: Map<string, TabBadge>): void {
-    this.badges = next;
-    for (const [id, tab] of this.tabs) tab.setBadge(next.get(id) ?? null);
+  /** Point a slot at its source: create the panel for a new Ctx, or show the note. True when (re)created. */
+  private mount(rec: Slot): boolean {
+    const src = this.o.source(rec.ref());
+    if ('ctx' in src) {
+      rec.el.dataset.sid = src.sid;
+      rec.note.hidden = true;
+      rec.pc.hidden = false;
+      if (rec.ctx === src.ctx && rec.inst) return false;
+      rec.inst?.dispose();
+      const def = PANEL_BY_ID.get(rec.type);
+      rec.ctx = src.ctx;
+      rec.inst = def ? def.create(rec.pc, src.ctx) : null;
+      return true;
+    }
+    delete rec.el.dataset.sid;
+    rec.inst?.dispose();
+    rec.inst = null;
+    rec.ctx = null;
+    rec.pc.hidden = true;
+    rec.note.hidden = false;
+    rec.note.replaceChildren(src.note);
+    return false;
+  }
+
+  /**
+   * Add an instance of a panel type bound to `binding`: into `group` when given, else right of the last panel of
+   * the same type, else where that type usually goes. A focus-bound one takes the type's own id when that is free
+   * (the caller switches the section on). Returns the new panel id.
+   */
+  addInstance(type: string, binding: Binding, title: string | undefined, group?: DockviewGroupPanel): string {
+    const params: PanelParams = { session: binding, ...(title && binding !== FOCUS ? { title } : {}) };
+    let id = type;
+    if (binding !== FOCUS || this.has(type)) for (let n = 2; this.has(id); n++) id = `${type}~${n}`;
+    const same = this.api.panels.filter((p) => typeOf(p.id) === type).at(-1);
+    this.silently(() => {
+      if (group) this.addAt(id, { referenceGroup: group, direction: 'within' }, false, params);
+      else if (same && !this.narrow) this.addAt(id, { referencePanel: same.id, direction: 'right' }, false, params);
+      else this.add(id, false, params);
+    });
+    this.api.getPanel(id)?.api.setActive();
+    this.o.onShownChange();
+    this.scheduleSave();
+    return id;
   }
 
   /** Lay out from saved JSON; false (and the default layout) when it cannot be used. */
@@ -162,7 +260,8 @@ export class Dock {
   reconcile(): void {
     this.silently(() => {
       for (const p of [...this.api.panels]) {
-        const keep = p.id === 'board' ? this.o.boardAvailable() : PANEL_BY_ID.has(p.id) && this.o.wanted(p.id);
+        const type = typeOf(p.id);
+        const keep = type === 'board' ? this.o.boardAvailable() : !PANEL_BY_ID.has(type) ? false : !isPrimary(p.id) || this.o.wanted(p.id);
         if (!keep) p.api.close();
       }
       for (const id of DEFAULT_ORDER) if (this.o.wanted(id) && !this.has(id)) this.add(id, false);
@@ -211,8 +310,10 @@ export class Dock {
       this.silently(() => {
         const active = prefer ?? this.api.activePanel?.id;
         this.api.clear();
-        const ids = [...DEFAULT_ORDER, 'board'].filter((id) => id === 'board' ? this.wide!.panels.board !== undefined : this.o.wanted(id));
+        const wide = this.wide!.panels as Record<string, { params?: unknown }>;
+        const ids = [...DEFAULT_ORDER, 'board'].filter((id) => id === 'board' ? wide.board !== undefined : this.o.wanted(id));
         for (const id of ids) this.add(id, true);
+        for (const id of Object.keys(wide)) if (!isPrimary(id) && PANEL_BY_ID.has(typeOf(id))) this.add(id, true, wide[id]!.params as PanelParams);
         (this.api.getPanel(active && active !== 'glance' ? active : '') ?? this.firstTabbed())?.api.setActive();
         this.fitGlance();
       });
@@ -249,6 +350,14 @@ export class Dock {
     if (group.api.isMaximized()) group.api.exitMaximized(); else group.api.maximize();
   }
 
+  /** Body of a group's "Add panel" popover: new panels join that group as tabs. */
+  addPickerFor(group: DockviewGroupPanel, close: () => void): HTMLElement {
+    return this.o.addPicker((type, binding) => {
+      close();
+      this.o.onAdd(type, binding, group);
+    });
+  }
+
   private readonly actions = new Set<GroupActions>();
   track(a: GroupActions, on: boolean): void { if (on) this.actions.add(a); else this.actions.delete(a); }
   refreshActions(): void { for (const a of this.actions) a.refresh(); }
@@ -263,29 +372,32 @@ export class Dock {
     return this.api.panels.find((p) => p.id !== 'glance');
   }
 
-  private add(id: string, inactive: boolean): void {
+  private add(id: string, inactive: boolean, params?: PanelParams): void {
+    const type = typeOf(id);
     if (this.narrow) {
       // One column: the glance strip on top, every other panel a tab in one group.
       const first = this.firstTabbed();
       if (id === 'glance') this.addAt(id, this.api.panels.length ? { direction: 'above' } : undefined);
-      else if (first) this.addAt(id, { referencePanel: first, direction: 'within' }, inactive);
-      else this.addAt(id, this.has('glance') ? { referencePanel: 'glance', direction: 'below' } : undefined);
+      else if (first) this.addAt(id, { referencePanel: first, direction: 'within' }, inactive, params);
+      else this.addAt(id, this.has('glance') ? { referencePanel: 'glance', direction: 'below' } : undefined, false, params);
       return;
     }
     const home = this.home.get(id);
-    if (home && this.has(home)) { this.addAt(id, { referencePanel: home, direction: 'within' }); return; }
-    for (const [ref, direction] of PLACE[id] ?? []) {
-      if (this.has(ref)) { this.addAt(id, { referencePanel: ref, direction }, inactive && direction === 'within'); return; }
+    if (home && this.has(home)) { this.addAt(id, { referencePanel: home, direction: 'within' }, false, params); return; }
+    for (const [ref, direction] of PLACE[type] ?? []) {
+      if (this.has(ref)) { this.addAt(id, { referencePanel: ref, direction }, inactive && direction === 'within', params); return; }
     }
-    this.addAt(id, id === 'glance' && this.api.panels.length ? { direction: 'above' } : undefined);
+    this.addAt(id, id === 'glance' && this.api.panels.length ? { direction: 'above' } : undefined, false, params);
   }
 
-  private addAt(id: string, position: AddPanelPositionOptions | undefined, inactive = false): IDockviewPanel | undefined {
-    const def = PANEL_BY_ID.get(id);
+  private addAt(id: string, position: AddPanelPositionOptions | undefined, inactive = false, params?: PanelParams): IDockviewPanel | undefined {
+    const type = typeOf(id);
+    const def = PANEL_BY_ID.get(type);
     if (!def || this.has(id)) return undefined;
     return this.api.addPanel({
-      id, component: id, tabComponent: id, title: def.title, inactive,
+      id, component: type, tabComponent: type, title: def.title, inactive,
       minimumHeight: this.headerPx, minimumWidth: 160,
+      params: params ?? { session: FOCUS },
       ...(position ? { position } : {}),
     });
   }
@@ -330,38 +442,72 @@ export class Dock {
     this.o.onSave(json);
   }
 
-  private content(id: string): IContentRenderer {
-    const element = h('div', { class: `am-pc am-pc-${id}` });
+  private content(id: string, type: string): IContentRenderer {
+    const pc = h('div', { class: `am-pc am-pc-${type}` });
+    const note = h('div', { class: 'am-pc am-pc-note', hidden: true });
+    const element = h('div', { class: 'am-slot', 'data-pid': id }, pc, note);
     return {
       element,
       init: (params) => {
-        const def = PANEL_BY_ID.get(id);
-        if (!def) return; // a saved layout may name a panel this version does not have
-        const inst = def.create(element, this.o.ctx);
-        const rec = { inst, visible: () => params.api.isVisible, stale: false };
+        if (!PANEL_BY_ID.has(type)) return; // a saved layout may name a panel this version does not have
+        const p = params.params;
+        element.dataset.binding = bindingOf(p) === FOCUS ? 'focus' : 'pinned';
+        const rec: Slot = {
+          id, type, el: element, pc, note, inst: null, ctx: null, stale: false,
+          visible: () => params.api.isVisible,
+          ref: () => this.ref(id, this.api.getPanel(id)?.params ?? p),
+        };
         this.instances.set(id, rec);
-        params.api.onDidVisibilityChange((e) => { if (e.isVisible && rec.stale) { rec.stale = false; inst.update(); } });
-        inst.update();
+        if (this.mount(rec) && rec.inst) rec.inst.update();
+        params.api.onDidVisibilityChange((e) => {
+          if (!e.isVisible || !rec.stale || !rec.inst || !rec.ctx) return;
+          rec.stale = false;
+          rec.ctx.changed = 'all';
+          rec.inst.update();
+        });
       },
     };
   }
 
-  private tab(id: string): ITabRenderer {
-    const t = new BadgeTab(id);
+  private tab(id: string, type: string): ITabRenderer {
+    const t = new BadgeTab(type);
     this.tabs.set(id, t);
-    t.setBadge(this.badges.get(id) ?? null);
+    queueMicrotask(() => {
+      const p = this.api.getPanel(id);
+      if (!p) return;
+      const info = this.o.tabInfo(this.ref(id, p.params));
+      t.setBadge(info.badge);
+      t.setChip(info.chip);
+    });
     return t;
   }
+}
+
+interface Slot {
+  id: string;
+  type: string;
+  el: HTMLElement;
+  /** where the panel renders */
+  pc: HTMLElement;
+  /** where the note renders instead (session loading, unreadable, no longer tracked) */
+  note: HTMLElement;
+  inst: PanelInstance | null;
+  ctx: Ctx | null;
+  stale: boolean;
+  visible(): boolean;
+  ref(): PanelRef;
 }
 
 function isLayout(x: unknown): x is SerializedDockview {
   return !!x && typeof x === 'object' && 'grid' in x && 'panels' in x && typeof (x as { panels: unknown }).panels === 'object';
 }
 
-/** Dockview's tab plus a small status mark: a dot or a count pill in signal, attention or error colour. */
+/** Dockview's tab plus the session chip and a small status mark: a dot or a count pill in signal, attention or error colour. */
 class BadgeTab extends DefaultTab {
+  private readonly chip = h('span', { class: 'tab-chip' });
   private readonly mark = h('span', { class: 'tab-mark', 'aria-hidden': 'true' });
   private readonly srText = h('span', { class: 'sr-only' });
+  private chipKey = '';
 
   constructor(private readonly panelId: string) { super(); }
 
@@ -369,7 +515,14 @@ class BadgeTab extends DefaultTab {
     super.init(params);
     this.element.classList.add(`am-tab-${this.panelId}`);
     const content = this.element.querySelector('.dv-default-tab-content');
-    (content ?? this.element).after(this.mark, this.srText);
+    (content ?? this.element).after(this.chip, this.mark, this.srText);
+  }
+
+  setChip(c: HTMLElement | null): void {
+    const key = c ? c.outerHTML : '';
+    if (key === this.chipKey) return;
+    this.chipKey = key;
+    this.chip.replaceChildren(...(c ? [c] : []));
   }
 
   setBadge(b: TabBadge): void {
@@ -380,17 +533,55 @@ class BadgeTab extends DefaultTab {
   }
 }
 
-/** Right side of each group's tab strip: fold to the tab strip, and maximize / restore. */
+/** Right side of each group's tab strip: add a panel here, fold to the tab strip, and maximize / restore. */
 class GroupActions implements IHeaderActionsRenderer {
   readonly element = h('div', { class: 'group-actions' });
+  private readonly add: HTMLButtonElement;
   private readonly fold: HTMLButtonElement;
   private readonly max: HTMLButtonElement;
+  private pop: HTMLElement | null = null;
   private subs: { dispose(): void }[] = [];
 
   constructor(private readonly group: DockviewGroupPanel, private readonly dock: Dock) {
+    this.add = h('button', {
+      type: 'button', class: 'ga-btn ga-add', title: 'Add panel here', 'aria-label': 'Add panel here', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+      onclick: () => (this.pop ? this.close(true) : this.open()),
+    }, icon('plus'));
     this.fold = h('button', { type: 'button', class: 'ga-btn ga-fold', onclick: () => this.dock.toggleCollapse(this.group) });
     this.max = h('button', { type: 'button', class: 'ga-btn ga-max', onclick: () => this.dock.toggleMaximize(this.group) });
-    this.element.append(this.fold, this.max);
+    this.element.append(this.add, this.fold, this.max);
+  }
+
+  private readonly outside = (e: Event): void => {
+    const t = e.target as Node;
+    if (this.pop && !this.pop.contains(t) && !this.add.contains(t)) this.close(false);
+  };
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.pop) { e.preventDefault(); e.stopPropagation(); this.close(true); }
+  };
+
+  /** The picker floats over the dock (the tab strip clips its children). */
+  private open(): void {
+    const body = this.dock.addPickerFor(this.group, () => this.close(true));
+    const r = this.add.getBoundingClientRect();
+    this.pop = h('div', { class: cls('pop', 'ga-pop'), role: 'dialog', 'aria-label': 'Add panel' }, body);
+    this.pop.style.top = `${Math.round(r.bottom + 4)}px`;
+    this.pop.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
+    document.body.append(this.pop);
+    this.add.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', this.outside, true);
+    document.addEventListener('keydown', this.onKey, true);
+    this.pop.querySelector<HTMLElement>('select, button')?.focus();
+  }
+
+  close(refocus: boolean): void {
+    if (!this.pop) return;
+    this.pop.remove();
+    this.pop = null;
+    this.add.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', this.outside, true);
+    document.removeEventListener('keydown', this.onKey, true);
+    if (refocus && this.add.isConnected) this.add.focus();
   }
 
   init(): void {
@@ -414,6 +605,7 @@ class GroupActions implements IHeaderActionsRenderer {
   }
 
   dispose(): void {
+    this.close(false);
     this.dock.track(this, false);
     for (const s of this.subs) s.dispose();
     this.subs = [];

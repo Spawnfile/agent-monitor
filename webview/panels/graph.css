@@ -220,3 +220,50 @@
 
 .graph-panel .react-flow__attribution { background: transparent; opacity: .45; font-size: 9px; }
 .graph-panel .react-flow__attribution a { color: var(--am-ink-2); }
+
+.in-session {
+  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 16px 0; max-width: 78ch;
+  color: var(--am-ink-2); font-size: 11px;
+}
+.in-session-glyph {
+  flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--am-ink) 40%, var(--am-bg)); border-radius: 3px;
+  color: var(--am-ink); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1;
+}
+.in-session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.in-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--g-signal); }
+
+/* ---------- board mini graph (webview/graph/mini.ts) ---------- */
+
+.mini-graph {
+  --mg-signal: var(--am-signal, var(--vscode-focusBorder, #7fa7c9));
+  --mg-err: var(--am-err, var(--vscode-errorForeground, #f14c4c));
+  --mg-ink: var(--am-ink, var(--vscode-foreground));
+  --mg-ink-2: var(--am-ink-2, color-mix(in srgb, var(--mg-ink) 70%, transparent));
+  --mg-ink-3: var(--am-ink-3, color-mix(in srgb, var(--mg-ink) 45%, transparent));
+  --mg-bg: var(--am-bg, var(--vscode-editor-background));
+  display: block; max-width: 100%; overflow: hidden;
+  font-family: var(--am-ui, inherit); font-size: 11px;
+}
+.mini-graph .mg-edge { fill: none; stroke: var(--mg-ink-3); stroke-width: 1; shape-rendering: crispEdges; }
+.mini-graph .mg-edge.is-running { stroke: var(--mg-signal); }
+.mini-graph .mg-node { cursor: pointer; outline: none; }
+.mini-graph .mg-hit { fill: transparent; }
+.mini-graph .mg-body { fill: var(--mg-bg); stroke: var(--mg-ink-3); stroke-width: 1.5; }
+.mini-graph .is-done .mg-body { fill: var(--mg-ink-3); }
+.mini-graph .is-running .mg-body { fill: var(--mg-signal); stroke: var(--mg-signal); }
+.mini-graph .is-failed .mg-body { stroke: var(--mg-err); stroke-width: 2; }
+.mini-graph .mg-label { fill: var(--mg-ink-2); font-size: 11px; }
+.mini-graph .is-running .mg-label { fill: var(--mg-ink); }
+.mini-graph .is-failed .mg-label { fill: var(--mg-err); }
+.mini-graph .mg-diamond { fill: var(--mg-ink-2); }
+.mini-graph .mg-ring {
+  fill: none; stroke: var(--mg-signal); stroke-width: 1.25; opacity: .5;
+  transform-box: fill-box; transform-origin: center; animation: mg-breathe 2.4s ease-in-out infinite;
+}
+@keyframes mg-breathe { 0%, 100% { transform: scale(1); opacity: .55; } 50% { transform: scale(1.3); opacity: .1; } }
+@media (prefers-reduced-motion: reduce) { .mini-graph .mg-ring { animation: none; opacity: .5; } }
+.mini-graph .mg-node:hover .mg-body { stroke: var(--mg-ink); }
+.mini-graph .mg-node:hover .mg-label, .mini-graph .mg-node:hover .mg-diamond { fill: var(--mg-ink); }
+.mini-graph .mg-node:focus-visible .mg-hit { stroke: var(--am-focus, var(--vscode-focusBorder)); stroke-width: 1.5; }
+.mini-graph .mg-more, .mini-graph .mg-empty { fill: var(--mg-ink-3); font-size: 11px; }

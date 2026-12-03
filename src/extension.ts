@@ -121,7 +121,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const panel = new DashboardPanel(context.extensionUri, board, {
     prefs: () => prefs,
     setPrefs: writePrefs,
-    trackSession: () => void trackSession(),
+    trackSession: (id) => void (id === undefined ? trackSession() : trackAgain(id)),
     untrackSession: untrack,
   });
 
@@ -292,6 +292,21 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!pick || pick === 'follow') return;
     trackLive(pick, false);
     panel.show();
+  };
+
+  // "Track again" from a pinned panel: a known session is tracked directly, an unknown one opens the picker.
+  const trackAgain = async (id: string): Promise<void> => {
+    const scenario = id.startsWith('mock:') ? id.slice('mock:'.length) : undefined;
+    if (scenario !== undefined) {
+      if (!liveBoard && board.track({ kind: 'mock', scenario })) return;
+    } else {
+      const s = lastSessions.find((x) => x.sessionId === id) ?? (await scan()).find((x) => x.sessionId === id);
+      if (s) {
+        trackLive(s, false);
+        return;
+      }
+    }
+    await trackSession();
   };
 
   const openMock = async (): Promise<void> => {

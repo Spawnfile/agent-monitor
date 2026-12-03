@@ -1,8 +1,10 @@
 // Board: every tracked session on one screen, one pane each. Clicking a pane (or Enter on its title) opens
 // that session's full detail. The switcher row on the detail screen leads back here.
-import type { BoardAgent, BoardModel, BoardPane, ViewPrefs, WebviewMessage } from '../../src/shared/types';
+import type { BoardAgent, BoardModel, BoardPane, InspectTarget, ViewPrefs, WebviewMessage } from '../../src/shared/types';
 import { h, icon, cls, fmtTime, midText, shortSha } from './dom';
 import { lastSeg, plural } from '../../src/shared/glance';
+import { renderMiniGraph } from '../graph/mini';
+import { glyph, glyphOf } from '../layout/sessions';
 
 /** Slow breathing dot: the session (or tool) is running. The only ambient motion in the UI. */
 export function runDot(): HTMLElement {
@@ -16,6 +18,10 @@ const PANE_STATE: Record<Exclude<BoardPane['state'], 'ok'>, string> = {
   untrusted: 'Live monitoring is off in untrusted workspaces.',
   error: 'Could not read the session log.',
 };
+
+/** Set by the shell: show a mini-graph pick in that session's view state before the host echoes it. */
+let showPick: ((session: string, target: InspectTarget) => void) | null = null;
+export function onMiniGraphPick(fn: (session: string, target: InspectTarget) => void): void { showPick = fn; }
 
 const MAX_AGENTS = 8;
 const MAX_COMMITS = 3;
@@ -107,6 +113,13 @@ function agentRow(a: BoardAgent, current: boolean, p: BoardPane, prefs: ViewPref
 function pane(p: BoardPane, prefs: ViewPrefs, post: (m: WebviewMessage) => void): HTMLElement {
   const current = currentAgent(p);
   const open = (): void => post({ type: 'focusSession', id: p.id });
+  // A node of the mini graph opens the session with that node in the Inspector (the host stores the target
+  // per session and sends it back with the focused session's data).
+  const pick = (target: InspectTarget): void => {
+    showPick?.(p.id, target);
+    post({ type: 'inspect', target, session: p.id });
+    open();
+  };
   const shown = p.agents.slice(0, MAX_AGENTS);
   const body = p.state !== 'ok'
     ? h('p', { class: 'bp-msg' }, p.message || PANE_STATE[p.state])
@@ -115,6 +128,7 @@ function pane(p: BoardPane, prefs: ViewPrefs, post: (m: WebviewMessage) => void)
           shown.map((a) => agentRow(a, a.key === current, p, prefs)),
           p.agents.length > MAX_AGENTS ? h('li', { class: 'bp-more' }, `+${p.agents.length - MAX_AGENTS}`) : null)
       : h('p', { class: 'bp-msg' }, 'No agents yet.');
+  const mini = p.state === 'ok' && p.agents.length ? h('div', { class: 'bp-mini' }, renderMiniGraph(p, pick)) : null;
   const wts = prefs.sections.worktrees ? p.worktrees : [];
   const recent = p.recentCommits.slice(0, MAX_COMMITS);
   const commits = recent.length
@@ -140,12 +154,14 @@ function pane(p: BoardPane, prefs: ViewPrefs, post: (m: WebviewMessage) => void)
     onclick: (e: Event) => { if (!(e.target as HTMLElement).closest('.bp-foot button, .bp-open')) open(); },
   },
   h('header', { class: 'bp-head' },
+    glyph(glyphOf(p.id)),
     h('h2', { class: 'bp-title' },
       h('button', { type: 'button', class: 'bp-open', 'data-focus': `pane:${p.id}`, title: `Open ${p.title}`, onclick: open }, p.title)),
     p.project ? h('span', { class: 'bp-project', title: p.project }, lastSeg(p.project)) : null,
     stateChip(p)),
   agentBar(p),
   body,
+  mini,
   commits,
   git,
   h('footer', { class: 'bp-foot' },
@@ -195,6 +211,6 @@ export function renderSwitcher(board: BoardModel, post: (m: WebviewMessage) => v
         type: 'button', class: cls('tab', on && 'is-active'), 'aria-current': on ? 'page' : null,
         'data-focus': `switch:${p.id}`, title: p.project ? `${p.title}\n${p.project}` : p.title,
         onclick: () => { if (!on) post({ type: 'focusSession', id: p.id }); },
-      }, h('span', { class: 'switch-title' }, p.title), p.running ? runDot() : null);
+      }, glyph(glyphOf(p.id)), h('span', { class: 'switch-title' }, p.title), p.running ? runDot() : null);
     }));
 }

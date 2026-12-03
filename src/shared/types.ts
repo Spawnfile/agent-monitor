@@ -219,55 +219,63 @@ export interface BoardModel {
 }
 
 // Host → webview
+// Multi-session (0.2 phase 3): every per-session message carries `session` (a BoardPane id). The host streams
+// full data (model, activities, select, inspect) for the FOCUSED session plus every session in the webview's
+// latest `subscribe` list (cap MAX_SUBSCRIBED). Activity epochs are per session.
 export type HostMessage =
   // `model.activities` is ALWAYS [] here; activities travel only as deltas below.
-  // `model` is always the FOCUSED session (board.focus), or the only tracked one.
-  | { type: 'model'; model: ViewModel }
+  | { type: 'model'; session: string; model: ViewModel }
   | { type: 'board'; board: BoardModel }
   | { type: 'prefs'; prefs: ViewPrefs }
   // epoch changes on every source switch/reset; reset:true → drop all rows first. rows = new or changed rows only.
-  | { type: 'activities'; epoch: number; reset: boolean; rows: ActivityView[]; total: number }
-  | { type: 'activityDetail'; id: string; command?: string; result: ToolResultView | null; error?: string }
-  | { type: 'select'; agentKey: string | null }
-  // Last inspect target the webview reported for the focused session (sent on ready / focus change).
-  | { type: 'inspect'; target: InspectTarget | null }
-  | { type: 'commitDetail'; sha: string; text: string };
+  | { type: 'activities'; session: string; epoch: number; reset: boolean; rows: ActivityView[]; total: number }
+  | { type: 'activityDetail'; session: string; id: string; command?: string; result: ToolResultView | null; error?: string }
+  | { type: 'select'; session: string; agentKey: string | null }
+  // Last inspect target stored for that session (sent after its model/activities/select on ready / subscribe).
+  | { type: 'inspect'; session: string; target: InspectTarget | null }
+  | { type: 'commitDetail'; session: string; sha: string; text: string };
 
-// Webview → host
+export const MAX_SUBSCRIBED = 6;
+
+// Webview → host. `session` absent = the focused session.
 export type WebviewMessage =
   | { type: 'ready' }
-  | { type: 'selectAgent'; agentKey: string | null }
-  | { type: 'commitDetail'; sha: string }
-  | { type: 'activityDetail'; id: string }
-  | { type: 'loadMoreCommits' }
+  | { type: 'subscribe'; sessions: string[] }      // sessions whose panels are in the layout (replaces the previous list)
+  | { type: 'selectAgent'; agentKey: string | null; session?: string }
+  | { type: 'commitDetail'; sha: string; session?: string }
+  | { type: 'activityDetail'; id: string; session?: string }
+  | { type: 'loadMoreCommits'; session?: string }
   | { type: 'refresh' }
-  | { type: 'replay'; action: 'play' | 'pause' | 'step' | 'reset' | 'speed' | 'scenario'; value?: string | number }
+  | { type: 'replay'; action: 'play' | 'pause' | 'step' | 'reset' | 'speed' | 'scenario'; value?: string | number; session?: string }
   | { type: 'focusSession'; id: string | null }   // null = back to the board
   | { type: 'untrackSession'; id: string }
-  | { type: 'trackSession' }                      // host opens its session picker
+  | { type: 'trackSession'; id?: string }         // id: track that session again; absent: host opens its picker
   | { type: 'setPrefs'; prefs: ViewPrefs }
-  | { type: 'inspect'; target: InspectTarget | null };
+  | { type: 'inspect'; target: InspectTarget | null; session?: string };
 
 export function isWebviewMessage(m: unknown): m is WebviewMessage {
   if (!m || typeof m !== 'object') return false;
   const o = m as Record<string, unknown>;
+  const id = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && v.length < 300;
+  if (o.session !== undefined && !id(o.session)) return false;
   switch (o.type) {
     case 'ready':
     case 'refresh':
     case 'loadMoreCommits':
-      return true;
+    case 'trackSession':
+      return o.id === undefined || id(o.id);
+    case 'subscribe':
+      return Array.isArray(o.sessions) && o.sessions.length <= MAX_SUBSCRIBED && o.sessions.every(id);
     case 'activityDetail':
-      return typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300;
+      return id(o.id);
     case 'selectAgent':
       return o.agentKey === null || (typeof o.agentKey === 'string' && o.agentKey.length < 300);
     case 'commitDetail':
       return typeof o.sha === 'string' && /^[0-9a-f]{7,40}$/.test(o.sha);
-    case 'trackSession':
-      return true;
     case 'focusSession':
-      return o.id === null || (typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300);
+      return o.id === null || id(o.id);
     case 'untrackSession':
-      return typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300;
+      return id(o.id);
     case 'inspect':
       return isInspectTarget(o.target);
     case 'setPrefs':

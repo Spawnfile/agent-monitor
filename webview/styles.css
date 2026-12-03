@@ -909,3 +909,46 @@ body.vscode-dark .dockview-theme-am { color-scheme: dark; }
 .move-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin-top: var(--s3); }
 .move-label { color: var(--am-ink-2); font-size: var(--t-meta); }
 .move-row select { max-width: 132px; }
+
+/* ---------------- session identity (PLAN-0.2 §8) ---------------- */
+/* An index glyph per tracked session, the same on the board pane, the switcher and every panel tab. A filled
+   glyph is a panel pinned to that session; an outlined one follows the focused session. No hue: colour is state. */
+.sg {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 15px; height: 15px; padding: 0 3px; border-radius: 3px;
+  font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+  color: var(--am-ink); background: color-mix(in srgb, var(--am-ink) 16%, var(--am-bg));
+}
+.sg-none { display: none; }
+.s-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 22ch; font-size: var(--t-meta); color: var(--am-ink-2); }
+.s-chip-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-chip-follow .sg { background: none; box-shadow: inset 0 0 0 1px var(--am-ink-3); color: var(--am-ink-2); }
+.s-chip-gone { opacity: .7; }
+.s-chip-gone .s-chip-title { text-decoration: line-through; text-decoration-color: var(--am-ink-3); }
+.s-chip-run { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--am-signal); animation: am-breathe 2.8s ease-in-out infinite; }
+.tab-chip { display: inline-flex; min-width: 0; margin-left: var(--s2); }
+.tab-chip:empty { display: none; }
+.bp-head > .sg { align-self: center; }
+.switcher .tab .sg { margin-right: 2px; }
+.switcher .tab.is-active .sg { background: var(--am-ink); color: var(--am-bg); }
+.pt .s-chip { margin-left: auto; flex: 0 1 auto; }
+.pt .s-chip-title { max-width: 9ch; }
+.panel-toggles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+
+/* Panel slot: the panel, or a note in its place (session loading, unreadable, no longer tracked). */
+.am-slot { height: 100%; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.am-slot > .am-pc { flex: 1 1 auto; height: auto; }
+.am-slot > .am-pc[hidden] { display: none; }
+.slot-note { padding: var(--s3); }
+.slot-actions { display: flex; gap: var(--s2); margin-left: 34px; }
+
+/* Add panel: in Customize and in the popover of a group's + button. */
+.add-row { margin-top: var(--s3); }
+.add-row select { max-width: 160px; }
+.ga-pop { position: fixed; z-index: 1000; width: auto; max-width: min(460px, calc(100vw - 16px)); padding: var(--s2) var(--s3); }
+.ga-pop .add-row { margin-top: 0; }
+.ga-add { opacity: .55; }
+
+/* Board pane mini graph, between the agents and the latest commits. */
+.bp-mini { flex: none; height: 120px; min-height: 96px; display: flex; }
+.bp-mini > svg { flex: 1; width: 100%; height: 100%; }

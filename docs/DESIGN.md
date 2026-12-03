@@ -112,6 +112,24 @@ under 760px: the glance strip on top, every other panel as a tab in one group
 - **Inspect target:** `ctx.inspect` (agent, commit or activity) is shared by all panels and follows the selection: selecting an agent in the tree or a commit in the graph shows it in the Inspector. The Ctx API for panel authors is documented at the top of `webview/render/ctx.ts`.
 - **CSS:** `webview/styles.css` imports the stylesheets of dockview-core, @xyflow/react and `webview/panels/graph.css`; `scripts/build.mjs` bundles them into `dist/webview.css`. dockview-core ships its CSS only inside its UMD bundle as a string that it injects with a `<style>` element, which the CSP blocks, so the build reads that string and bundles it as a file.
 
+### Panels per session (0.2, phase 3)
+
+Each panel instance shows one session. It either follows the focused session (the switcher) or is pinned to one tracked session, so two sessions' graphs can sit side by side.
+
+```
+├ Agent graph [1] ───── ⌄ □ ┬ Agent graph [2] Fix flaky upload… ● ┬ Inspector [2] Fix flaky upload… ┤
+│ focused session's tree     │ session 2's tree                     │ last node clicked, in session 2 │
+├ Activity [2] Fix flaky upload… ───────────────────────────────── ┴─────────────────────────────────┤
+```
+
+- **Session glyph:** every tracked session gets a number from 1 to 6 in tracking order. A session keeps its number while it stays tracked, and a newly tracked one takes the lowest free number. The glyph is on the board pane header, the switcher and the panel tabs. No hue: colour stays reserved for state.
+- **Tab chip:** shown with 2+ tracked sessions. A pinned panel shows a filled glyph, the short session title and a running dot. A panel that follows the focused session shows only an outlined glyph. The full title is in the tooltip.
+- **Add panel:** Customize has an "Add [panel] for [session]" row; the `+` on each group's tab strip opens the same row and adds the panel to that group. Several instances of a type are allowed. The first instance of a type is the one Customize switches on and off; more instances are listed as switches too and switching one off closes it.
+- **Untracked session:** a pinned panel whose session is no longer tracked shows "Session no longer tracked" with "Track again" and "Close". A restored layout that names an unknown session shows the same note.
+- **Inspector:** a pinned Inspector shows clicks from its own session. The Inspector that follows the focused session shows the last node clicked in any panel, with that session's chip on its tab; focusing another session resets it to that session.
+- **Subscription:** the webview sends `subscribe { sessions }` with the distinct pinned sessions in the layout (at most 6), 150 ms after the layout changes and after every `ready`. Add panel disables further sessions at the cap and says why.
+- **Board mini graph:** each board pane draws its agent tree between the agent list and the latest commits (`webview/graph/mini.ts`). Clicking a node opens that session with the node in the Inspector.
+
 Two accents, for meaning only:
 
 | Token | Dark | Light | High contrast | Use |

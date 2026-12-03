@@ -7,6 +7,7 @@ import { worktreeName } from '../../src/shared/glance';
 import { agentName, knownWorktree, shortAgentId, type Ctx } from '../render/ctx';
 import { mountReact } from '../graph/mount';
 import { activityIndex } from '../graph/activityIndex';
+import { sessionOf, sessionKey } from '../graph/session';
 
 const STATUS_TEXT: Record<AgentView['status'], string> = {
   completed: 'Done', failed: 'Failed', cancelled: 'Cancelled', unknown: 'No end recorded',
@@ -235,6 +236,20 @@ function ActivityInspect({ ctx, a }: { ctx: Ctx; a: ActivityView }) {
   );
 }
 
+/** Which session the shown node belongs to: a focus-bound Inspector may show nodes from any session. */
+function SessionBar({ ctx }: { ctx: Ctx }) {
+  const s = sessionOf(ctx);
+  if (!s) return null;
+  return (
+    <div className="in-session" title={s.title}>
+      {s.index > 0 && <span className="in-session-glyph" aria-hidden="true">{s.index}</span>}
+      <span className="sr-only">Session{s.index > 0 ? ` ${s.index}` : ''}: </span>
+      <span className="in-session-title">{s.title}</span>
+      {s.running && <span className="in-session-dot" title="Running"><span className="sr-only">, running</span></span>}
+    </div>
+  );
+}
+
 function Inspector({ ctx }: { ctx: Ctx }) {
   const t = ctx.inspect;
   let body: ReactNode = null;
@@ -249,9 +264,19 @@ function Inspector({ ctx }: { ctx: Ctx }) {
     if (a) body = <ActivityInspect ctx={ctx} a={a} />;
   }
   if (!body) {
-    return <div className="in-empty">{t ? 'The selected item is no longer in this session.' : 'Select a node in the graph to see its details.'}</div>;
+    return (
+      <>
+        {t && <SessionBar ctx={ctx} />}
+        <div className="in-empty">{t ? 'The selected item is no longer in this session.' : 'Select a node in the graph to see its details.'}</div>
+      </>
+    );
   }
-  return <div className="in-body" key={`${t!.kind}:${t!.id}`}>{body}</div>;
+  return (
+    <>
+      <SessionBar ctx={ctx} />
+      <div className="in-body" key={`${sessionKey(ctx)}:${t!.kind}:${t!.id}`}>{body}</div>
+    </>
+  );
 }
 
 export const panel = {

@@ -35,7 +35,6 @@ subagent, on the board pane and in the agent tree.
 
 ## 3. Commits made with `git commit -q`
 
-A quiet commit prints no `[branch sha]` line, so no claim exists and the commit stays unattributed
-(seen in the mock run of `git add docs && git commit -q …`). Find evidence that still holds: e.g. the
-HEAD of the run's cwd worktree before/after the run (`git rev-parse HEAD` is not in the transcript), or a
-later `git log`/`git rev-parse` output by the same agent. Never attribute by commit subject alone.
+Partly solved in 0.2: when the same chained command runs `git rev-parse HEAD` or `git log -1` after a quiet
+commit, that sha is the claim. Still open: a quiet commit with no sha in the agent's own output (e.g. the
+mock run `git add docs && git commit -q …`). Never attribute by commit subject alone.
