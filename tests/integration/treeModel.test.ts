@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { treeItemId, agentKeyFromCommandArg, buildAgentTree, agentCounts, agentDescription, agentLabel, modeDescription, statusIcon, statusText, statusTooltip, UNRESOLVED_ID } from '../../src/monitor/treeModel';
+import { treeItemId, agentKeyFromCommandArg, buildAgentTree, agentDescription, agentLabel, modeDescription, statusIcon, statusText, statusTooltip, UNRESOLVED_ID } from '../../src/monitor/treeModel';
 import { FakeClock } from '../../src/monitor/fakeClock';
 import type { AgentView } from '../../src/shared/types';
 import { mockController } from './helpers';
@@ -29,7 +29,6 @@ describe('agent tree model', () => {
     expect(agentDescription(d)).toBe('Completed · feat-b');
     expect(agentLabel(t.roots[0]!)).toBe('Lead agent');
     expect(statusIcon(vm.agents.find((a) => a.agentId === 'mock-agent-0c')!)).toBe('error');
-    expect(agentCounts(vm)).toEqual({ total: 5, subagents: 4, open: 0, failed: 1 });
     expect(modeDescription(vm)).toBe('Mock: Parallel agents + worktrees');
   });
 
@@ -39,7 +38,6 @@ describe('agent tree model', () => {
     expect(t.unresolved.map((a) => a.agentId)).toEqual(['mock-agent-orphan']);
     expect(t.parentOf.get('mock-0003-robustness:mock-agent-orphan')).toBe(UNRESOLVED_ID);
     expect(t.children.get(t.roots[0]!.key) ?? []).toEqual([]);
-    expect(agentCounts(vm).open).toBe(1);
   });
 
   it('windows-paths: worktree badge uses the basename of a Windows path', () => {

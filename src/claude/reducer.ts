@@ -73,6 +73,9 @@ interface ActivityInternal {
   toolUseId?: string;
   command?: string;         // shell command, bounded at COMMAND_MAX
   commandCut?: boolean;
+  /** Agent/Task launch prompt: inline when the record has no source offset, else re-read from `promptSource`. */
+  prompt?: { text: string; truncated: boolean };
+  promptSource?: DetailSource;
   facts?: ResultFacts;
 }
 
@@ -317,6 +320,8 @@ export function categorize(name: string): ToolCategory {
   }
 }
 
+const isLaunchTool = (name: string): boolean => name === 'Agent' || name === 'Task';
+
 function toolSummary(name: string, cat: ToolCategory, input: Json): string {
   let raw: string | undefined;
   if (cat === 'shell') raw = str(input.command)?.split('\n')[0];
@@ -364,6 +369,15 @@ function addToolUse(ctx: Ctx, b: Json): void {
     if (cmd) {
       act.command = own(cmd.length > COMMAND_MAX ? cmd.slice(0, COMMAND_MAX) : cmd);
       if (cmd.length > COMMAND_MAX) act.commandCut = true;
+    }
+  }
+  const prompt = isLaunchTool(name) ? str(input.prompt) : undefined;
+  if (prompt !== undefined) {
+    if (ctx.ref.byteOffset !== undefined && ctx.ref.byteLength !== undefined) {
+      act.promptSource = { file: { sessionId: ctx.file.sessionId, agentId: ctx.file.agentId }, byteOffset: ctx.ref.byteOffset, byteLength: ctx.ref.byteLength };
+    } else {
+      const p = boundText(prompt);
+      act.prompt = { text: own(p.text), truncated: p.truncated };
     }
   }
   ctx.s.tools.set(tkey, act);
@@ -618,7 +632,7 @@ export function snapshot(s: SessionState, opts: SnapshotOptions = {}): SessionSn
       const c: CommitClaim = {
         agentKey: act.view.agentKey,
         sha: m.sha,
-        toolId: act.toolUseId ?? act.view.id,
+        activityId: act.view.id,
         evidence: `${act.view.tool ?? 'shell'} output line "${m.line}" after \`${clip(act.view.summary, 80)}\``,
       };
       if (act.view.cwd) c.cwd = act.view.cwd;
@@ -655,11 +669,25 @@ export function activityDelta(s: SessionState, sinceMark: number): { rows: Activ
   return { rows: changed.map(lightCopy), mark: s.changes, total: s.activities.length, epoch: s.epoch };
 }
 
+/** Newest row per agent key by (ts, seq). A tool call wins over any message of the same agent. */
+export function latestByAgent(s: SessionState): Map<string, ActivityView> {
+  const best = new Map<string, ActivityInternal>();
+  for (const a of s.activities) {
+    const cur = best.get(a.view.agentKey);
+    const better = !cur || (a.view.kind === 'tool' && cur.view.kind !== 'tool') ||
+      (a.view.kind === cur.view.kind && byTsSeq(a, cur) > 0);
+    if (better) best.set(a.view.agentKey, a);
+  }
+  return new Map([...best].map(([k, a]) => [k, lightCopy(a)]));
+}
+
 export interface DetailLocation {
   command?: string;
   commandTruncated?: boolean;
   inline?: ToolResultView;
   source?: DetailSource & { toolUseId: string };
+  /** Agent/Task launch whose prompt (returned as `command`) must be re-read from its tool_use record. */
+  promptSource?: DetailSource & { toolUseId: string };
   /** Background-completion changes to apply on top of a re-read source (see applyOverlay). */
   overlay?: DetailOverlay;
 }
@@ -671,6 +699,12 @@ export function locateDetail(s: SessionState, id: string): DetailLocation | null
   const out: DetailLocation = {};
   if (a.command !== undefined) out.command = a.command;
   if (a.commandCut) out.commandTruncated = true;
+  if (a.prompt) {
+    out.command = a.prompt.text;
+    if (a.prompt.truncated) out.commandTruncated = true;
+  } else if (a.promptSource && a.toolUseId) {
+    out.promptSource = { ...a.promptSource, toolUseId: a.toolUseId };
+  }
   const f = a.facts;
   if (!f) return out;
   if (f.inline) out.inline = { ...f.inline };
@@ -701,6 +735,20 @@ export function detailFromLine(line: string, toolUseId: string): ToolResultView 
   return buildResultView(b, one && isObj(tur) ? tur : undefined, one && typeof tur === 'string' ? tur : undefined);
 }
 
+/** Pure: sanitized, MAX_FIELD-bounded `input.prompt` of tool_use `toolUseId` in one raw assistant line. */
+export function promptFromLine(line: string, toolUseId: string): { text: string; truncated: boolean } | null {
+  let rec: unknown;
+  try {
+    rec = JSON.parse(line.endsWith('\r') ? line.slice(0, -1) : line);
+  } catch {
+    return null;
+  }
+  if (!isObj(rec) || rec.type !== 'assistant' || !isObj(rec.message) || !Array.isArray(rec.message.content)) return null;
+  const b = rec.message.content.find((x): x is Json => isObj(x) && x.type === 'tool_use' && x.id === toolUseId);
+  const prompt = b && isObj(b.input) ? str(b.input.prompt) : undefined;
+  return prompt === undefined ? null : boundText(prompt);
+}
+
 /** Convenience: locate + (re-read via `read` when needed) + parse + overlay. */
 export async function resolveDetail(
   s: SessionState,
@@ -710,6 +758,12 @@ export async function resolveDetail(
   const loc = locateDetail(s, id);
   if (!loc) throw new Error('unknown activity');
   const base = { command: loc.command, commandTruncated: loc.commandTruncated };
+  if (loc.promptSource) {
+    const p = promptFromLine(await read(loc.promptSource.file, loc.promptSource.byteOffset, loc.promptSource.byteLength), loc.promptSource.toolUseId);
+    if (!p) throw new Error('transcript record changed or moved; refresh the session');
+    base.command = p.text;
+    if (p.truncated) base.commandTruncated = true;
+  }
   if (loc.inline) return { ...base, result: loc.inline };
   if (!loc.source) return { ...base, result: null };
   const line = await read(loc.source.file, loc.source.byteOffset, loc.source.byteLength);
@@ -750,6 +804,7 @@ function agentView(s: SessionState, a: AgentState): AgentView {
   let launch = metaLaunch ?? linkLaunch;
   if (launch && launch.view.agentKey === a.key) launch = undefined; // self-reference is not evidence
   if (launch) {
+    v.launchActivityId = launch.view.id;
     v.parentKey = launch.view.agentKey;
     v.parentResolved = true;
     v.launched = true;

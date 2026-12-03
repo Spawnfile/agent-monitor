@@ -85,18 +85,6 @@ export function statusIcon(a: AgentView): StatusIcon {
   }
 }
 
-/** Subagent counts for the view badge. "Open" = no end recorded yet (no completion/failure/cancellation record; may still be running). */
-export function agentCounts(vm: ViewModel): { total: number; subagents: number; open: number; failed: number } {
-  let subagents = 0, open = 0, failed = 0;
-  for (const a of vm.agents) {
-    if (a.agentId === null) continue;
-    subagents++;
-    if (a.status === 'unknown') open++;
-    if (a.status === 'failed') failed++;
-  }
-  return { total: vm.agents.length, subagents, open, failed };
-}
-
 /** view.description: mode badge. */
 export function modeDescription(vm: ViewModel): string | undefined {
   if (vm.mode === 'mock') {

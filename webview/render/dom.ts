@@ -49,7 +49,7 @@ export function cls(...parts: (string | false | null | undefined)[]): string {
 
 // ---------- icons (decorative; always paired with text) ----------
 
-type IconName = 'check' | 'x' | 'slash' | 'question' | 'pending' | 'pause' | 'chevron-right' | 'chevron-down' | 'refresh' | 'play' | 'step' | 'reset' | 'branch' | 'warning' | 'info';
+type IconName = 'check' | 'x' | 'slash' | 'question' | 'pending' | 'pause' | 'chevron-right' | 'chevron-down' | 'refresh' | 'play' | 'step' | 'reset' | 'branch' | 'warning' | 'info' | 'dot' | 'sliders' | 'plus' | 'maximize' | 'restore' | 'layout' | 'open';
 
 const PATHS: Record<IconName, string> = {
   check: 'M3.5 8.5l3 3 6-7',
@@ -67,6 +67,13 @@ const PATHS: Record<IconName, string> = {
   branch: 'M5 3v10M11 3v2.5a2.5 2.5 0 0 1-2.5 2.5H5',
   warning: 'M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.3',
   info: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11M8 7.2v4M8 4.9v.3',
+  dot: 'M8 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7',
+  plus: 'M8 3.5v9M3.5 8h9',
+  sliders: 'M2.5 5h11M2.5 11h11M6 3.5v3M10.5 9.5v3',
+  maximize: 'M3 3h10v10H3z',
+  open: 'M9 3.5h3.5V7M12.5 3.5L7 9M11 9.5v3H3.5V5h3',
+  restore: 'M5 5h8v8H5zM3 11V3h8',
+  layout: 'M2.5 3h11v10h-11zM8 3v10M8 8h5.5',
 };
 
 export function icon(name: IconName, extra?: string): SVGSVGElement {

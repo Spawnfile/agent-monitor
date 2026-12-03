@@ -1,19 +1,17 @@
-// "At a glance": one strip under the top bar (state of the whole session), a colour-coded worktree pill used
-// everywhere a worktree is named, and the "worktrees affected" strip above the commit graph.
+// "At a glance": one strip under the top bar (state of the whole session), the worktree pill used everywhere a
+// worktree is named, and the "worktrees affected" strip above the commit graph.
 import type { AgentView } from '../../src/shared/types';
-import { agentGlance, agentGlanceText, plural, worktreeColor, worktreeGlance, worktreeName, type WorktreeGlance } from '../../src/shared/glance';
+import { agentGlance, agentGlanceText, lastSeg, plural, worktreeGlance, worktreeName, type WorktreeGlance } from '../../src/shared/glance';
 import { h, icon, cls, shortSha, fmtTime, midText } from './dom';
-import { type Ctx, agentLabel, agentName } from './ctx';
+import { type Ctx, agentLabel, agentName, knownWorktree } from './ctx';
 
-/** Readable, colour-coded worktree name. Falls back to the folder name for paths Git did not report. */
+/** Readable worktree name. Falls back to the folder name for paths Git did not report. */
 export function wtPill(ctx: Ctx, path: string, opts: { compact?: boolean } = {}): HTMLElement {
-  const wts = ctx.model.git.worktrees;
-  const w = wts.find((x) => x.path === path);
-  const name = w ? worktreeName(w) : path.split(/[\\/]+/).filter(Boolean).pop() ?? path;
-  const color = w ? worktreeColor(path, wts) : 0;
+  const w = knownWorktree(ctx, path);
+  const name = w ? worktreeName(w) : lastSeg(path);
   const kind = w ? (w.isMain ? 'main worktree' : 'linked worktree') : 'folder';
   return h('span', {
-    class: cls('wt-pill', `wt-c${color}`, w?.isMain && 'wt-pill-main', opts.compact && 'wt-pill-compact'),
+    class: cls('wt-pill', w?.isMain && 'wt-pill-main', opts.compact && 'wt-pill-compact', ctx.ui.selectedWorktree === path && 'is-on'),
     title: `${kind}: ${w?.branch ?? name}\n${path}`,
   }, icon('branch'), h('span', { class: 'wt-pill-text' }, name));
 }
@@ -23,6 +21,26 @@ function card(label: string, value: Node | string, sub?: Node | string | null, o
   return onclick
     ? h('button', { type: 'button', class: 'glance-card is-action', onclick, 'data-focus': focus ?? null }, body)
     : h('div', { class: 'glance-card' }, body);
+}
+
+/** Agent counts as coloured numbers over a proportional bar. Agents with no end recorded are signal while the
+    session runs and muted once it has stopped (amber means waiting, and nothing waits in a stopped session). */
+function agentMeter(ag: ReturnType<typeof agentGlance>, live: boolean): HTMLElement {
+  const parts = ([
+    ['no end recorded', ag.open, live ? 'signal' : 'idle'],
+    ['done', ag.completed, 'quiet'],
+    ['failed', ag.failed, 'err'],
+    ['cancelled', ag.cancelled, 'quiet'],
+  ] as const).filter((p) => p[1] > 0);
+  if (!parts.length) return h('span', { class: 'muted' }, 'no agents');
+  const bar = h('span', { class: 'meter', 'aria-hidden': 'true' }, parts.map(([, n, tone]) => {
+    const seg = h('span', { class: `meter-seg tone-${tone}` });
+    seg.style.flexGrow = String(n);
+    return seg;
+  }));
+  return h('span', { class: 'glance-agents', title: agentGlanceText(ag) },
+    h('span', { class: 'glance-counts' }, parts.map(([word, n, tone]) => h('span', { class: `count tone-${tone}` }, h('b', null, String(n)), ` ${word}`))),
+    bar);
 }
 
 /** What the unfinished agents are doing right now (latest activity each), newest first. */
@@ -45,14 +63,19 @@ export function renderGlance(ctx: Ctx): HTMLElement {
   const wg = git.state === 'ok' ? worktreeGlance(git) : [];
   const linked = wg.filter((w) => !w.isMain);
   const aheadTotal = linked.reduce((n, w) => n + w.ahead.length, 0);
-  const latest = git.state === 'ok' ? git.commits[0] : undefined;
+  // Outside the 'all' scope, a shared repository holds other sessions' commits: show this session's newest.
+  const own = ctx.prefs.worktreeScope !== 'all';
+  const latest = git.state !== 'ok' ? undefined
+    : own ? git.commits.find((c) => c.attributions.some((a) => ctx.agents.has(a.agentKey))) : git.commits[0];
   const now = nowItems(ctx);
 
-  const agentsCard = card('Agents', agentGlanceText(ag),
-    `${plural(ag.toolCalls, 'tool call')}${ag.errors ? ` · ${plural(ag.errors, 'error')}` : ''}`);
+  const agentsCard = card('Agents', agentMeter(ag, ctx.running !== false),
+    h('span', { class: 'glance-sub-parts' },
+      h('span', null, plural(ag.toolCalls, 'tool call')),
+      ag.errors && ctx.prefs.fields.errorCounts ? h('span', { class: 'err-count' }, plural(ag.errors, 'error')) : null));
 
   const nowCard = h('div', { class: 'glance-card glance-now' },
-    h('span', { class: 'glance-label' }, 'Doing now'),
+    h('span', { class: 'glance-label' }, ctx.running === false ? 'Last activity' : 'Doing now'),
     now.length
       ? h('ul', { class: 'glance-now-list' }, now.slice(0, 3).map((n) => h('li', null,
           h('button', { type: 'button', class: 'btn btn-link glance-agent', 'data-focus': `glance-agent:${n.agent.key}`, onclick: () => ctx.selectAgent(n.agent.key) }, agentName(n.agent)),
@@ -68,12 +91,12 @@ export function renderGlance(ctx: Ctx): HTMLElement {
     : card('Worktrees', h('span', { class: 'muted' }, 'no Git data'));
 
   const commitCard = latest
-    ? card('Latest commit', h('span', { class: 'glance-commit' }, h('span', { class: 'mono' }, shortSha(latest.sha)), ' ', midText(latest.subject, { tail: 10 })),
+    ? card(own ? 'Latest commit by this session' : 'Latest commit', h('span', { class: 'glance-commit' }, h('span', { class: 'mono' }, shortSha(latest.sha)), ' ', midText(latest.subject, { tail: 10 })),
         h('span', { class: 'glance-commit-sub' },
-          latest.authorTs ? `${fmtTime(latest.authorTs * 1000)} · ` : '',
+          latest.authorTs && ctx.prefs.fields.timestamps ? h('span', { class: 'glance-time' }, fmtTime(latest.authorTs * 1000)) : null,
           ...wg.filter((w) => w.head === latest.sha || w.ahead.some((c) => c.sha === latest.sha)).map((w) => wtPill(ctx, w.path, { compact: true }))),
         () => ctx.selectCommit(latest.sha), 'glance-commit')
-    : card('Latest commit', h('span', { class: 'muted' }, git.state === 'ok' ? 'none loaded' : 'no Git data'));
+    : card(own ? 'Latest commit by this session' : 'Latest commit', h('span', { class: 'muted' }, git.state !== 'ok' ? 'no Git data' : own ? 'none yet' : 'none loaded'));
 
   return h('section', { class: 'glance', 'aria-label': 'At a glance' }, agentsCard, nowCard, wtCard, commitCard);
 }
@@ -93,10 +116,10 @@ export function renderAffectedWorktrees(ctx: Ctx): HTMLElement | null {
       const last = w.ahead[0] ?? w.headCommit;
       return h('button', {
         type: 'button', role: 'listitem',
-        class: cls('affected-item', `wt-c${w.color}`, selected && 'is-selected', !w.isMain && !w.ahead.length && 'is-quiet'),
+        class: cls('affected-item', selected && 'is-selected', !w.isMain && !w.ahead.length && 'is-quiet'),
         'aria-pressed': selected ? 'true' : 'false',
         'data-focus': `affected:${w.path}`,
-        title: `${w.name}${w.ahead.length ? ` — ${plural(w.ahead.length, 'commit')} ahead of main (loaded history)` : ''}\n${w.path}${last ? `\nLatest: ${shortSha(last.sha)} ${last.subject}` : ''}`,
+        title: `${w.name}${w.ahead.length ? `, ${plural(w.ahead.length, 'commit')} ahead of main in the loaded history` : ''}\n${w.path}${last ? `\nLatest: ${shortSha(last.sha)} ${last.subject}` : ''}`,
         onclick: () => ctx.update({ selectedWorktree: selected ? null : w.path }),
       },
       h('span', { class: 'affected-line1' }, wtPill(ctx, w.path), h('span', { class: cls('affected-count', w.ahead.length > 0 && 'has-ahead') }, status)),

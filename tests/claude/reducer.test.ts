@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyOp, createState, locateDetail, snapshot, MAX_FIELD } from '../../src/claude/reducer';
+import { applyOp, createState, latestByAgent, locateDetail, snapshot, MAX_FIELD } from '../../src/claude/reducer';
 import { PREVIEW_CHARS } from '../../src/shared/types';
 import type { SourceOp } from '../../src/monitor/contracts';
 import { assistantText, chunk, CWD, jsonl, meta, resetIds, SID, toolResult, toolUse, userPrompt } from './fixtures';
@@ -295,9 +295,9 @@ describe('reducer: commit claims', () => {
         toolResult('g3', 'ok', { agentId: 'sub', toolUseResult: { stdout: '[main 1234567] fake', stderr: '' } }),
       ), 'sub'),
     );
-    expect(snap.claims.map(c => [c.sha, c.toolId, c.agentKey])).toEqual([
-      ['1a2b3c4', 'g1', `${SID}:sub`],
-      ['abcdef0123456789abcdef0123456789abcdef01', 'g2', `${SID}:sub`],
+    expect(snap.claims.map(c => [c.sha, c.activityId, c.agentKey])).toEqual([
+      ['1a2b3c4', `${SID}:tool:g1`, `${SID}:sub`],
+      ['abcdef0123456789abcdef0123456789abcdef01', `${SID}:tool:g2`, `${SID}:sub`],
     ]);
     expect(snap.claims[0]!.cwd).toBe('/work/repo/.wt/a');
     expect(snap.claims[0]!.evidence).toContain('[feature/a 1a2b3c4]');
@@ -383,5 +383,21 @@ describe('reducer: hand-back / message tool summaries', () => {
     expect(m!.summary).toBe('details');
     expect(m!.category).toBe('agent');
     expect(m2!.summary).toBe('only summary');
+  });
+});
+
+describe('reducer: latest activity per agent', () => {
+  it('newest tool call per agent wins over later messages; agents without tools get their newest message', () => {
+    const s = createState();
+    applyOp(s, chunk(jsonl(
+      userPrompt('go'),
+      toolUse('t1', 'Bash', { command: 'npm test' }),
+      toolUse('t2', 'Read', { file_path: `${CWD}/a.ts` }),
+      assistantText('done'),
+    )));
+    applyOp(s, chunk(jsonl(assistantText('sub says hi', { agentId: 'sub1' })), 'sub1'));
+    const latest = latestByAgent(s);
+    expect(latest.get(`${SID}:root`)).toMatchObject({ kind: 'tool', tool: 'Read' });
+    expect(latest.get(`${SID}:sub1`)).toMatchObject({ kind: 'message', summary: 'sub says hi' });
   });
 });

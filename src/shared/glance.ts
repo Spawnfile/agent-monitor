@@ -1,18 +1,7 @@
 // "At a glance" summaries computed from the ViewModel. Pure (no DOM), shared by the webview and tests.
 import type { AgentView, CommitView, GitView, WorktreeView } from './types';
 
-export const WT_COLORS = 8;
-
-/** Stable colour slot per worktree: main = 0, linked worktrees in list order. */
-export function worktreeColor(path: string, worktrees: WorktreeView[]): number {
-  const linked = worktrees.filter((w) => !w.isMain);
-  const main = worktrees.find((w) => w.isMain);
-  if (main && main.path === path) return 0;
-  const i = linked.findIndex((w) => w.path === path);
-  return i < 0 ? 0 : (i + 1) % WT_COLORS;
-}
-
-const lastSeg = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
+export const lastSeg = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
 /**
  * Short readable form of generated names: Claude Code's "worktree-agent-<long id>" (branch) and
@@ -24,9 +13,9 @@ export function shortWorktreeLabel(name: string): string {
   return name.replace(/^worktree-(?=.)/, '');
 }
 
-/** Human name of a worktree: its branch, "detached · folder", or the folder name — generated ids shortened. */
+/** Human name of a worktree: its branch, "folder (detached)", or the folder name. Generated ids are shortened. */
 export function worktreeName(w: WorktreeView): string {
-  if (w.detached) return `detached · ${shortWorktreeLabel(lastSeg(w.path))}`;
+  if (w.detached) return `${shortWorktreeLabel(lastSeg(w.path))} (detached)`;
   return shortWorktreeLabel(w.branch ?? lastSeg(w.path));
 }
 
@@ -48,7 +37,6 @@ function ancestors(sha: string | undefined, bySha: Map<string, CommitView>): Set
 export interface WorktreeGlance {
   path: string;
   name: string;
-  color: number;
   isMain: boolean;
   head?: string;
   /** Loaded commits reachable from this worktree's HEAD but not from the main worktree's HEAD (newest first). */
@@ -62,14 +50,13 @@ export interface WorktreeGlance {
 /** Per worktree: what it changed relative to main (in the loaded history) and who worked there. */
 export function worktreeGlance(git: GitView): WorktreeGlance[] {
   const bySha = new Map(git.commits.map((c) => [c.sha, c]));
-  const main = git.worktrees.find((w) => w.isMain);
-  const base = ancestors(main?.head, bySha);
+  const base = ancestors(git.mainHead ?? git.worktrees.find((w) => w.isMain)?.head, bySha);
   const order = new Map(git.commits.map((c, i) => [c.sha, i]));
   return git.worktrees.map((w) => {
     const mine = w.isMain ? new Set<string>() : ancestors(w.head, bySha);
     const ahead = [...mine].filter((s) => !base.has(s)).map((s) => bySha.get(s)!).sort((a, b) => order.get(a.sha)! - order.get(b.sha)!);
     const g: WorktreeGlance = {
-      path: w.path, name: worktreeName(w), color: worktreeColor(w.path, git.worktrees), isMain: w.isMain,
+      path: w.path, name: worktreeName(w), isMain: w.isMain,
       ahead, agentKeys: w.agentKeys, prunable: w.prunable,
     };
     if (w.head) g.head = w.head;
@@ -116,14 +103,14 @@ export function agentGlance(agents: AgentView[]): AgentGlance {
   return g;
 }
 
-/** "2 not finished · 3 done · 1 failed" — only non-zero parts ("not finished" = no end record yet, not proof of running). */
+/** "2 no end recorded, 3 done, 1 failed": only non-zero parts ("no end recorded" is not proof of running). */
 export function agentGlanceText(g: AgentGlance): string {
   const parts: string[] = [];
-  if (g.open) parts.push(`${g.open} not finished`);
+  if (g.open) parts.push(`${g.open} no end recorded`);
   if (g.completed) parts.push(`${g.completed} done`);
   if (g.failed) parts.push(`${g.failed} failed`);
   if (g.cancelled) parts.push(`${g.cancelled} cancelled`);
-  return parts.join(' · ') || 'no agents';
+  return parts.join(', ') || 'no agents';
 }
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;

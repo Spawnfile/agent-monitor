@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentGlance, agentGlanceText, commitWorktrees, shortWorktreeLabel, worktreeColor, worktreeGlance, worktreeName } from '../../src/shared/glance';
+import { agentGlance, agentGlanceText, commitWorktrees, shortWorktreeLabel, worktreeGlance, worktreeName } from '../../src/shared/glance';
 import type { AgentView, CommitView, GitView, WorktreeView } from '../../src/shared/types';
 
 const c = (sha: string, parents: string[] = [], subject = sha): CommitView => ({ sha, parents, subject, refs: [], worktreeHeads: [], attributions: [] });
@@ -14,7 +14,7 @@ describe('worktree names', () => {
     expect(shortWorktreeLabel('agent-x')).toBe('agent-x');
   });
   it('detached worktrees name their folder', () => {
-    expect(worktreeName(wt('/r/.claude/worktrees/agent-ac44c5076d9e3', 'a', { detached: true }))).toBe('detached · agent-ac44c50');
+    expect(worktreeName(wt('/r/.claude/worktrees/agent-ac44c5076d9e3', 'a', { detached: true }))).toBe('agent-ac44c50 (detached)');
     expect(worktreeName(wt('/r', 'a', { branch: 'main' }))).toBe('main');
   });
 });
@@ -41,9 +41,6 @@ describe('worktreeGlance', () => {
     expect(m.get('m2')).toEqual(['/r']);
     expect(m.get('m1')).toEqual(['/r-wt/spike']);
   });
-  it('colours: main 0, linked by order', () => {
-    expect(git.worktrees.map((w) => worktreeColor(w.path, git.worktrees))).toEqual([0, 1, 2]);
-  });
 });
 
 describe('agentGlance', () => {
@@ -51,7 +48,7 @@ describe('agentGlance', () => {
   it('counts by status and sums tools/errors', () => {
     const g = agentGlance([a('unknown', 3, 1), a('completed'), a('failed', 2, 2)]);
     expect(g).toMatchObject({ total: 3, open: 1, completed: 1, failed: 1, toolCalls: 6, errors: 3 });
-    expect(agentGlanceText(g)).toBe('1 not finished · 1 done · 1 failed');
+    expect(agentGlanceText(g)).toBe('1 no end recorded, 1 done, 1 failed');
     expect(agentGlanceText(agentGlance([]))).toBe('no agents');
   });
 });

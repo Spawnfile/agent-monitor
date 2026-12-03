@@ -1,16 +1,41 @@
 // Shared render context: current model, persisted UI state, and actions.
-import type { AgentStatus, AgentView, ToolState, ViewModel, WebviewMessage } from '../../src/shared/types';
+//
+// Ctx API for panel authors (webview/panels/<id>.ts(x)):
+//   A panel is `{ id, title, create(el, ctx) => { update(), dispose() } }`. The layout shell owns ONE live
+//   Ctx object and mutates it in place before every update(): keep the reference, but read fields at
+//   update() time, never cache ctx.model/ctx.ui/ctx.agents across updates.
+//   update() runs after every model / activity delta / prefs / selection change. `ctx.changed` says why:
+//   'activity' = only activity rows or fetched details changed (model, ui, prefs are the same objects).
+//
+//   Data      ctx.model (ViewModel of the focused session; activities are in ctx.store, not model.activities)
+//             ctx.store.order (ActivityView[] in time order), ctx.store.byId, ctx.store.latestByAgent
+//             ctx.agents (key → AgentView), ctx.prefs (ViewPrefs), ctx.running (session alive; null = unknown)
+//   Inspect   ctx.inspect: { kind: 'agent' | 'commit' | 'activity'; id } | null
+//               agent → AgentView.key, commit → CommitView.sha, activity → ActivityView.id
+//             ctx.setInspect(t): show t in the Inspector. Kept in sync with the selection:
+//               setInspect(agent)  = selectAgent(key)   (tree, timeline filter, git highlight follow)
+//               setInspect(commit) = selectCommit(sha)  (commit graph highlight, commit detail fetched)
+//               setInspect(activity) leaves agent/commit selection as is
+//               setInspect(null)   clears the inspect target only
+//             ctx.selectAgent / ctx.selectCommit also set ctx.inspect (null selection leaves inspect alone
+//             unless it pointed at that same thing).
+//   Details   ctx.activityDetail(id): Detail | undefined; requests it from the host when not cached.
+//               Detail = { state: 'loading' } | { state: 'done'; command?; result: ToolResultView | null; error? }
+//               For an Agent tool launch, `command` is the full prompt the parent gave.
+//             ctx.commitDetail(sha): string | undefined (git show --stat text); requests it when missing.
+//             Both trigger another update() when the answer arrives.
+//   Layout    ctx.shown: ids of the panels in the layout; ctx.board: tracked sessions or null
+//   Actions   ctx.post(msg) (WebviewMessage to the host), ctx.update(patch) (UiState), ctx.setPrefs(next)
+import type { AgentStatus, BoardModel, InspectTarget, AgentView, ToolState, ViewModel, ViewPrefs, WebviewMessage, WorktreeView } from '../../src/shared/types';
 import { h, icon, cls } from './dom';
-import type { ActivityStore, DetailCache } from './store';
+import type { ActivityStore, Detail, DetailCache } from './store';
 
 export type Tab = 'timeline' | 'terminal';
-export type Pane = 'agents' | 'activity' | 'git';
 
 export interface UiState {
   v: 1;
   selectedAgent: string | null;
   tab: Tab;
-  pane: Pane;
   collapsed: string[];
   expanded: string[];
   selectedCommit: string | null;
@@ -19,16 +44,23 @@ export interface UiState {
   filters: { category: string; status: string; q: string };
   rowLimit: number;
   detailsOpen: boolean;
-  sessionInfoOpen: boolean;
+  /** What the Inspector panel shows. */
+  inspect: InspectTarget | null;
   /** identity of the data source the selection belongs to: mode | session | replay scenario */
   ident?: string;
+  /** per-session view state of the other tracked sessions, by ident, restored when one is opened again */
+  sessions?: Record<string, SessionUi>;
 }
+
+export type { InspectTarget };
+
+export const SESSION_KEYS = ['inspect', 'selectedAgent', 'selectedCommit', 'selectedWorktree', 'expanded', 'collapsed', 'tab', 'rowLimit', 'detailsOpen'] as const;
+export type SessionUi = Pick<UiState, typeof SESSION_KEYS[number]>;
 
 export const DEFAULT_UI: UiState = {
   v: 1,
   selectedAgent: null,
   tab: 'timeline',
-  pane: 'agents',
   collapsed: [],
   expanded: [],
   selectedCommit: null,
@@ -37,12 +69,17 @@ export const DEFAULT_UI: UiState = {
   filters: { category: 'all', status: 'all', q: '' },
   rowLimit: 400,
   detailsOpen: false,
-  sessionInfoOpen: false,
+  inspect: null,
 };
 
 export interface Ctx {
   model: ViewModel;
   ui: UiState;
+  /** What the user chose to see (Customize view). */
+  prefs: ViewPrefs;
+  /** Whether this session is still running; null when the host does not say (no board). */
+  running: boolean | null;
+  setPrefs(next: ViewPrefs): void;
   agents: Map<string, AgentView>;
   commitDetails: Map<string, string>;
   /** activity ids that arrived since the previous render (for the arrival highlight) */
@@ -56,6 +93,23 @@ export interface Ctx {
   post(msg: WebviewMessage): void;
   selectAgent(key: string | null): void;
   selectCommit(sha: string | null): void;
+  /** Shortcut for ui.inspect. */
+  inspect: InspectTarget | null;
+  setInspect(t: InspectTarget | null): void;
+  activityDetail(id: string): Detail | undefined;
+  commitDetail(sha: string): string | undefined;
+  /** Why this update runs: 'activity' = only activity rows / fetched details changed. */
+  changed: 'all' | 'activity';
+  /** Tracked sessions (null when the host sent none). */
+  board: BoardModel | null;
+  /** Ids of the panels currently in the layout (e.g. the agent list folds its own details away when the Inspector is open). */
+  shown: ReadonlySet<string>;
+}
+
+/** A worktree by path, including the ones the worktree scope hides, so names do not change with the scope. */
+export function knownWorktree(ctx: Ctx, path: string): WorktreeView | undefined {
+  const g = ctx.model.git;
+  return g.worktrees.find((w) => w.path === path) ?? g.hiddenWorktrees?.find((w) => w.path === path);
 }
 
 /** Short but distinguishing id: hex ids → first 7; short ids as-is; long other ids → last 8. */
@@ -70,22 +124,23 @@ export function agentName(a: AgentView | undefined): string {
   return a.agentType || 'Subagent';
 }
 
-/** Short, human label: name plus short id for subagents. */
+/** Short, human label: name plus short id for subagents (the id only when "Agent ids" is on). */
 export function agentLabel(ctx: Ctx, key: string): string {
   const a = ctx.agents.get(key);
   if (!a) return 'agent not in session';
   if (a.agentId === null) return 'Lead';
-  return `${a.agentType || 'subagent'} ${shortAgentId(a.agentId)}`;
+  const type = a.agentType || 'subagent';
+  return ctx.prefs.fields.agentIds ? `${type} ${shortAgentId(a.agentId)}` : type;
 }
 
 /** Characters at the end of agentLabel() that must stay visible when truncated (the short id). */
 export function agentLabelTail(ctx: Ctx, key: string): number {
   const a = ctx.agents.get(key);
-  return a?.agentId ? shortAgentId(a.agentId).length + 1 : 0;
+  return a?.agentId && ctx.prefs.fields.agentIds ? shortAgentId(a.agentId).length + 1 : 0;
 }
 
 const STATUS: Record<AgentStatus, { text: string; icon: Parameters<typeof icon>[0] }> = {
-  completed: { text: 'Completed', icon: 'check' },
+  completed: { text: 'Done', icon: 'check' },
   failed: { text: 'Failed', icon: 'x' },
   cancelled: { text: 'Cancelled', icon: 'slash' },
   unknown: { text: 'No end recorded', icon: 'question' },
@@ -101,7 +156,7 @@ export function statusTag(status: AgentStatus, compact = false): HTMLElement {
 }
 
 const TOOL_STATE: Record<ToolState, { text: string; icon: Parameters<typeof icon>[0] }> = {
-  pending: { text: 'Pending', icon: 'pending' },
+  pending: { text: 'Pending', icon: 'dot' },
   ok: { text: 'OK', icon: 'check' },
   error: { text: 'Error', icon: 'x' },
   interrupted: { text: 'Interrupted', icon: 'pause' },
@@ -115,6 +170,11 @@ export function toolStateTag(state: ToolState | undefined): HTMLElement | null {
 
 export function sectionHead(title: string, ...extra: (Node | string | null | false)[]): HTMLElement {
   return h('div', { class: 'section-head' }, h('h2', { class: 'section-title' }, title), ...extra.filter((x): x is Node | string => !!x));
+}
+
+/** Head row of a dock panel: the tab already names the panel, so the title is for screen readers only. */
+export function panelHead(title: string, ...extra: (Node | string | null | false)[]): HTMLElement {
+  return h('div', { class: 'section-head panel-head' }, h('h2', { class: 'sr-only' }, title), ...extra.filter((x): x is Node | string => !!x));
 }
 
 export function emptyNote(title: string, body?: string, kind: 'info' | 'warning' = 'info'): HTMLElement {

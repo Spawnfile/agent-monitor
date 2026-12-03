@@ -16,7 +16,7 @@ export type SourceOp =
   | { kind: 'reset' };
 
 /** Evidence that an agent's shell command produced a commit (e.g. "[main abc1234] msg" in git commit stdout). */
-export interface CommitClaim { agentKey: string; sha: string; toolId: string; evidence: string; cwd?: string }
+export interface CommitClaim { agentKey: string; sha: string; activityId: string; evidence: string; cwd?: string }
 
 /** Output of src/claude/reducer.ts (owner: Claude source). worktreePaths are left [] — filled by correlate. */
 export interface SessionSnapshot {

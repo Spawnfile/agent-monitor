@@ -22,6 +22,7 @@ export interface AgentView {
   lastTs?: string;
   cwds: string[];
   worktreePaths: string[];   // matched enclosing worktrees (from cwd evidence)
+  launchActivityId?: string; // id of the parent's Agent tool activity that started this agent
   toolCount: number;
   errorCount: number;
 }
@@ -86,14 +87,19 @@ export interface CommitView {
   authorTs?: number;
   refs: string[];
   worktreeHeads: string[];   // worktree paths whose HEAD is this commit
-  attributions: { agentKey: string; confidence: Confidence; evidence: string }[];
+  /** activityId: the tool activity whose output proves the commit (e.g. the `git commit` run). */
+  attributions: { agentKey: string; confidence: Confidence; evidence: string; activityId?: string }[];
 }
 
 export interface GitView {
   state: 'ok' | 'no-repo' | 'git-missing' | 'error' | 'disabled';
   message?: string;
   repoRoot?: string;
+  /** HEAD of the main worktree, kept even when the scope hides main from `worktrees`. */
+  mainHead?: string;
   worktrees: WorktreeView[];
+  /** Worktrees the scope hides. Only for naming (agent chips, refs); never listed as worktrees. */
+  hiddenWorktrees?: WorktreeView[];
   commits: CommitView[];
   limit: number;
   truncated: boolean;
@@ -137,14 +143,94 @@ export interface ViewModel {
   diagnostics: Diagnostics;
 }
 
+/** Which worktrees a session shows. 'committed' (default): only worktrees this session committed into. */
+export type WorktreeScope = 'committed' | 'active' | 'all';
+
+/** What the user chose to see. Persisted by the host in the `claudeAgentLens.view` setting. */
+export interface ViewPrefs {
+  sections: {
+    glance: boolean;      // at-a-glance strip above the detail view
+    agents: boolean;      // agent tree
+    activity: boolean;    // timeline + terminal tabs
+    worktrees: boolean;   // worktree list
+    commits: boolean;     // commit graph
+    sessionInfo: boolean; // "Session info" disclosure
+    graph: boolean;       // agent graph (phase 2)
+    inspector: boolean;   // node inspector (phase 2)
+  };
+  fields: {
+    agentIds: boolean;    // short agent ids next to agent type
+    model: boolean;       // model name
+    timestamps: boolean;  // times on rows
+    errorCounts: boolean; // "N errors" on agents
+    paths: boolean;       // worktree paths next to branch names
+  };
+  worktreeScope: WorktreeScope;
+  /** Docking layout (dockview JSON), opaque to the host. Absent = default layout. */
+  layout?: unknown;
+}
+
+export const DEFAULT_VIEW_PREFS: ViewPrefs = {
+  sections: { glance: true, agents: true, activity: true, worktrees: true, commits: true, sessionInfo: true, graph: true, inspector: true },
+  fields: { agentIds: true, model: false, timestamps: true, errorCounts: true, paths: false },
+  worktreeScope: 'committed',
+};
+
+/** One agent line on a board pane. */
+export interface BoardAgent {
+  key: string;
+  name: string;              // agentType or "Lead agent"
+  shortId?: string;          // first 7 chars of agentId
+  status: AgentStatus;
+  depth: number;             // 0 = lead
+  latest?: { tool?: string; summary: string; state?: ToolState; ts?: string };
+  worktree?: string;         // display name of the worktree it works in, if any
+}
+
+/** One worktree line on a board pane (already scoped by ViewPrefs.worktreeScope). */
+export interface BoardWorktree {
+  path: string;
+  name: string;              // worktreeName()
+  isMain: boolean;
+  commits: number;           // commits this session made in it (attributed)
+  lastCommit?: { sha: string; subject: string };
+}
+
+/** Compact summary of one tracked session. */
+export interface BoardPane {
+  id: string;                // sessionId, or `mock:<scenario>` in Mock Mode
+  title: string;
+  project?: string;
+  mode: SourceMode;
+  state: ViewModel['state'];
+  message?: string;
+  running: boolean;          // the Claude Code process is alive (live) / replay playing (mock)
+  updatedAt: number;
+  agents: BoardAgent[];      // lead first, depth-first order
+  worktrees: BoardWorktree[];
+  /** This session's newest attributed commits (max 3, newest first). ts = author time in Unix seconds. */
+  recentCommits: { sha: string; subject: string; agentKey: string; agentName: string; worktree?: string; ts?: number }[];
+}
+
+export interface BoardModel {
+  panes: BoardPane[];
+  /** Pane whose full detail is shown (its ViewModel travels as 'model'); null = board overview. */
+  focus: string | null;
+}
+
 // Host → webview
 export type HostMessage =
   // `model.activities` is ALWAYS [] here; activities travel only as deltas below.
+  // `model` is always the FOCUSED session (board.focus), or the only tracked one.
   | { type: 'model'; model: ViewModel }
+  | { type: 'board'; board: BoardModel }
+  | { type: 'prefs'; prefs: ViewPrefs }
   // epoch changes on every source switch/reset; reset:true → drop all rows first. rows = new or changed rows only.
   | { type: 'activities'; epoch: number; reset: boolean; rows: ActivityView[]; total: number }
   | { type: 'activityDetail'; id: string; command?: string; result: ToolResultView | null; error?: string }
   | { type: 'select'; agentKey: string | null }
+  // Last inspect target the webview reported for the focused session (sent on ready / focus change).
+  | { type: 'inspect'; target: InspectTarget | null }
   | { type: 'commitDetail'; sha: string; text: string };
 
 // Webview → host
@@ -155,7 +241,12 @@ export type WebviewMessage =
   | { type: 'activityDetail'; id: string }
   | { type: 'loadMoreCommits' }
   | { type: 'refresh' }
-  | { type: 'replay'; action: 'play' | 'pause' | 'step' | 'reset' | 'speed' | 'scenario'; value?: string | number };
+  | { type: 'replay'; action: 'play' | 'pause' | 'step' | 'reset' | 'speed' | 'scenario'; value?: string | number }
+  | { type: 'focusSession'; id: string | null }   // null = back to the board
+  | { type: 'untrackSession'; id: string }
+  | { type: 'trackSession' }                      // host opens its session picker
+  | { type: 'setPrefs'; prefs: ViewPrefs }
+  | { type: 'inspect'; target: InspectTarget | null };
 
 export function isWebviewMessage(m: unknown): m is WebviewMessage {
   if (!m || typeof m !== 'object') return false;
@@ -171,10 +262,54 @@ export function isWebviewMessage(m: unknown): m is WebviewMessage {
       return o.agentKey === null || (typeof o.agentKey === 'string' && o.agentKey.length < 300);
     case 'commitDetail':
       return typeof o.sha === 'string' && /^[0-9a-f]{7,40}$/.test(o.sha);
+    case 'trackSession':
+      return true;
+    case 'focusSession':
+      return o.id === null || (typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300);
+    case 'untrackSession':
+      return typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300;
+    case 'inspect':
+      return isInspectTarget(o.target);
+    case 'setPrefs':
+      return isViewPrefs(o.prefs);
     case 'replay':
       return ['play', 'pause', 'step', 'reset', 'speed', 'scenario'].includes(o.action as string) &&
         (o.value === undefined || typeof o.value === 'number' || (typeof o.value === 'string' && o.value.length < 100));
     default:
       return false;
   }
+}
+
+/** Strict shape check for prefs coming from the webview. */
+export function isViewPrefs(p: unknown): p is ViewPrefs {
+  if (!p || typeof p !== 'object') return false;
+  const o = p as Record<string, unknown>;
+  const flags = (v: unknown, keys: readonly string[]): boolean =>
+    !!v && typeof v === 'object' && keys.every((k) => typeof (v as Record<string, unknown>)[k] === 'boolean');
+  return (
+    flags(o.sections, Object.keys(DEFAULT_VIEW_PREFS.sections)) &&
+    flags(o.fields, Object.keys(DEFAULT_VIEW_PREFS.fields)) &&
+    (o.worktreeScope === 'committed' || o.worktreeScope === 'active' || o.worktreeScope === 'all') &&
+    (o.layout === undefined || layoutSize(o.layout) <= MAX_LAYOUT_CHARS)
+  );
+}
+
+export const MAX_LAYOUT_CHARS = 65_536;
+
+function layoutSize(v: unknown): number {
+  try {
+    return JSON.stringify(v)?.length ?? Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
+export interface InspectTarget { kind: 'agent' | 'commit' | 'activity'; id: string }
+
+function isInspectTarget(t: unknown): t is InspectTarget | null {
+  if (t === null) return true;
+  if (!t || typeof t !== 'object') return false;
+  const o = t as Record<string, unknown>;
+  return (o.kind === 'agent' || o.kind === 'commit' || o.kind === 'activity') &&
+    typeof o.id === 'string' && o.id.length > 0 && o.id.length < 300;
 }

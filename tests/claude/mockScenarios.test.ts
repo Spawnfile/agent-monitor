@@ -28,8 +28,12 @@ describe('mock scenarios through the reducer', () => {
       'mock-agent-0c': { parent: 'root', resolved: true, status: 'failed' },
       'mock-agent-0d': { parent: 'mock-agent-0b', resolved: true, status: 'completed' },
     });
-    expect(claims).toHaveLength(2);
-    expect(claims.every(c => c.endsWith('@mock-agent-0a'))).toBe(true);
+    expect(claims.map(c => c.split('@')[1])).toEqual(['mock-agent-0d', 'mock-agent-0a', 'mock-agent-0a']);
+    for (const c of snap.claims) expect(snap.activities.find(a => a.id === c.activityId)!.agentKey).toBe(c.agentKey);
+    for (const a of snap.agents.filter(x => x.agentId !== null)) {
+      const launch = snap.activities.find(x => x.id === a.launchActivityId)!;
+      expect([launch.tool, launch.agentKey]).toEqual(['Agent', a.parentKey]);
+    }
     const pending = snap.activities.filter(a => a.state === 'pending').map(a => a.id.split(':').pop());
     expect(pending).toEqual(sc.intentional!.pendingToolUseIds);
     expect(snap.activities.some(a => a.result?.truncated)).toBe(true); // 72 KiB build output

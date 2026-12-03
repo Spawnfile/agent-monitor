@@ -1,5 +1,6 @@
 // SVG commit graph. Lanes/edges come from the shared pure layout; this file only draws.
 // The SVG is decorative (aria-hidden); each commit is an accessible HTML button row beside it.
+// Monochrome: every lane is drawn in --am-ink-3; the selected worktree's commits and edges are drawn in --am-ink.
 import { layoutGraph, type GraphLayout } from '../src/shared/graphLayout';
 import { shortWorktreeLabel } from '../src/shared/glance';
 import type { CommitView, Confidence } from '../src/shared/types';
@@ -23,10 +24,12 @@ export interface GraphOptions {
   /** visible tail length for agentLabel (keeps the short id when truncated) */
   agentTail?: (key: string) => number;
   onSelect: (sha: string) => void;
-  /** worktrees a commit belongs to (ahead of main or HEAD): colour slot + name, for the row markers */
-  commitWorktrees?: (sha: string) => { color: number; name: string }[];
+  /** names of the worktrees a commit belongs to (ahead of main or HEAD), for the accessible label */
+  commitWorktrees?: (sha: string) => string[];
   /** commits ahead of main in the selected worktree (row highlight) */
   worktreeShas?: Set<string>;
+  /** show the commit time column */
+  timestamps?: boolean;
   /** present when older history can be requested */
   onLoadMore?: () => void;
   loadingMore?: boolean;
@@ -62,6 +65,10 @@ export function renderGraph(o: GraphOptions): HTMLElement {
   const width = Math.max(1, layout.laneCount) * LANE_W + PAD_X * 2;
   const height = n * ROW_H + (hasOffscreen ? ROW_H : 0);
 
+  const hot = new Set(o.worktreeShas ?? []);
+  if (o.worktreeHead) hot.add(o.worktreeHead);
+  const hotRow = (row: number): boolean => hot.has(layout.rows[row]?.sha ?? '');
+
   const svg = s('svg', { class: 'graph-svg', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true', focusable: 'false' });
 
   // Edges first (under nodes).
@@ -80,11 +87,12 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     if (e.kind === 'offscreen') {
       const yEnd = n * ROW_H;
       if (yEnd > yCur) d += ` L ${xv} ${yEnd}`;
-      edgeG.appendChild(s('path', { d, class: cls('edge', `lane-${e.color}`) }));
+      const hotE = hotRow(e.fromRow);
+      edgeG.appendChild(s('path', { d, class: cls('edge', hotE && 'is-hot') }));
       // continuation: dashed stub + chevron into the horizon band
-      edgeG.appendChild(s('path', { d: `M ${xv} ${yEnd} L ${xv} ${yEnd + ROW_H * 0.55}`, class: cls('edge', 'edge-offscreen', `lane-${e.color}`) }));
+      edgeG.appendChild(s('path', { d: `M ${xv} ${yEnd} L ${xv} ${yEnd + ROW_H * 0.55}`, class: cls('edge', 'edge-offscreen', hotE && 'is-hot') }));
       const cy = yEnd + ROW_H * 0.55;
-      edgeG.appendChild(s('path', { d: `M ${xv - 3.5} ${cy - 3} L ${xv} ${cy + 1} L ${xv + 3.5} ${cy - 3}`, class: cls('edge', 'edge-chevron', `lane-${e.color}`) }));
+      edgeG.appendChild(s('path', { d: `M ${xv - 3.5} ${cy - 3} L ${xv} ${cy + 1} L ${xv + 3.5} ${cy - 3}`, class: cls('edge', 'edge-chevron', hotE && 'is-hot') }));
       continue;
     }
     const xt = laneX(e.toLane);
@@ -96,7 +104,9 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     } else {
       d += ` L ${xt} ${yt}`;
     }
-    edgeG.appendChild(s('path', { d, class: cls('edge', `lane-${e.color}`, e.kind === 'merge' && 'edge-merge') }));
+    // An edge is "hot" when both ends belong to the selected worktree's line of work.
+    const hotE = hotRow(e.fromRow) && hotRow(e.toRow);
+    edgeG.appendChild(s('path', { d, class: cls('edge', e.kind === 'merge' && 'edge-merge', hotE && 'is-hot') }));
   }
   svg.appendChild(edgeG);
 
@@ -112,7 +122,7 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     if (r.sha === o.selectedSha || r.sha === o.worktreeHead) {
       nodeG.appendChild(s('circle', { cx: x, cy: y, r: NODE_R + 5.5, class: r.sha === o.selectedSha ? 'node-selected-ring' : 'node-wt-ring' }));
     }
-    nodeG.appendChild(s('circle', { cx: x, cy: y, r: NODE_R, class: cls('node', `lane-${r.color}`, isMerge && 'node-merge') }));
+    nodeG.appendChild(s('circle', { cx: x, cy: y, r: NODE_R, class: cls('node', isMerge && 'node-merge', hot.has(r.sha) && 'is-hot') }));
   });
   svg.appendChild(nodeG);
 
@@ -136,7 +146,7 @@ export function renderGraph(o: GraphOptions): HTMLElement {
     refItems.sort((a, b) => Number(b.head) - Number(a.head) || Number(a.tag) - Number(b.tag));
     const first = refItems[0];
     const refs = first
-      ? [h('span', { class: cls('ref', `ref-lane-${r.color}`, first.head && 'ref-head', first.tag && 'ref-tag', first.wt && 'ref-wt'), title: refItems.map((x) => x.title).join('\n') },
+      ? [h('span', { class: cls('ref', hot.has(c.sha) && 'is-hot', first.head && 'ref-head', first.tag && 'ref-tag', first.wt && 'ref-wt'), title: refItems.map((x) => x.title).join('\n') },
           midText(first.text, { tail: 8, title: false })),
          refItems.length > 1 ? h('span', { class: 'ref ref-more', title: refItems.slice(1).map((x) => x.title).join('\n') }, `+${refItems.length - 1}`) : null]
       : [];
@@ -146,26 +156,21 @@ export function renderGraph(o: GraphOptions): HTMLElement {
       : badges;
     const wts = o.commitWorktrees?.(c.sha) ?? [];
     const inWt = o.worktreeShas?.has(c.sha) ?? false;
-    const wtMarks = wts.length
-      ? h('span', { class: 'c-wts', title: `Worktree${wts.length === 1 ? '' : 's'}: ${wts.map((w) => w.name).join(', ')}` },
-          wts.slice(0, 4).map((w) => h('span', { class: cls('c-wt', `wt-c${w.color}`), 'aria-hidden': 'true' })))
-      : null;
-    const label = `${shortSha(c.sha)} ${c.subject}${wts.length ? `, worktree ${wts.map((w) => w.name).join(', ')}` : ''}${claimed ? ', claimed by selected agent' : ''}${isWtHead ? ', HEAD of selected worktree' : ''}`;
+    const label = `${shortSha(c.sha)} ${c.subject}${wts.length ? `, worktree ${wts.join(', ')}` : ''}${claimed ? ', claimed by selected agent' : ''}${isWtHead ? ', HEAD of selected worktree' : ''}`;
     const row = h('div', { role: 'listitem', class: 'graph-li' },
       h('button', {
         type: 'button',
-        class: cls('commit-row', c.sha === o.selectedSha && 'is-selected', claimed && 'is-claimed', claimed && `claimed-${claimed}`, isWtHead && 'is-wt-head', inWt && 'is-in-wt'),
+        class: cls('commit-row', c.sha === o.selectedSha && 'is-selected', claimed && 'is-claimed', claimed && `claimed-${claimed}`, isWtHead && 'is-wt-head', inWt && 'is-in-wt', o.timestamps === false && 'no-time'),
         'data-focus': `commit:${c.sha}`,
         'data-sha': c.sha,
         'aria-pressed': c.sha === o.selectedSha ? 'true' : 'false',
         'aria-label': label,
         onclick: () => o.onSelect(c.sha),
       },
-      wtMarks ?? h('span', { class: 'c-wts', 'aria-hidden': 'true' }),
       h('span', { class: 'c-sha mono' }, shortSha(c.sha)),
       h('span', { class: 'c-main' }, refs.length ? h('span', { class: 'c-refs' }, refs) : null, h('span', { class: 'c-subject', title: c.subject }, c.subject)),
       h('span', { class: 'c-attrs' }, attrs),
-      h('span', { class: 'c-time' }, c.authorTs ? fmtDateTime(c.authorTs * 1000).slice(5, 16) : '')),
+      o.timestamps === false ? null : h('span', { class: 'c-time' }, c.authorTs ? fmtDateTime(c.authorTs * 1000).slice(5, 16) : '')),
     );
     list.appendChild(row);
   });

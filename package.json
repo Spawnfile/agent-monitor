@@ -97,6 +97,12 @@
         "icon": "$(list-selection)"
       },
       {
+        "command": "claudeAgentLens.trackSession",
+        "title": "Track Session…",
+        "category": "Claude Agent Lens",
+        "icon": "$(add)"
+      },
+      {
         "command": "claudeAgentLens.openMock",
         "title": "Open Mock Scenario",
         "category": "Claude Agent Lens",
@@ -119,6 +125,18 @@
         "title": "Refresh",
         "category": "Claude Agent Lens",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeAgentLens.tree.track",
+        "title": "Track",
+        "category": "Claude Agent Lens",
+        "icon": "$(add)"
+      },
+      {
+        "command": "claudeAgentLens.tree.untrack",
+        "title": "Stop Tracking",
+        "category": "Claude Agent Lens",
+        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -130,6 +148,14 @@
         {
           "command": "claudeAgentLens.showAgents",
           "when": "claudeAgentLens.screen == sessions"
+        },
+        {
+          "command": "claudeAgentLens.tree.track",
+          "when": "false"
+        },
+        {
+          "command": "claudeAgentLens.tree.untrack",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -163,6 +189,18 @@
           "when": "view == claudeAgentLens.agents",
           "group": "navigation@4"
         }
+      ],
+      "view/item/context": [
+        {
+          "command": "claudeAgentLens.tree.track",
+          "when": "view == claudeAgentLens.agents && viewItem == session",
+          "group": "inline"
+        },
+        {
+          "command": "claudeAgentLens.tree.untrack",
+          "when": "view == claudeAgentLens.agents && viewItem == session.tracked",
+          "group": "inline"
+        }
       ]
     },
     "configuration": {
@@ -176,7 +214,7 @@
         "claudeAgentLens.autoFollow": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically show the newest Claude Code session of this workspace and switch when a new one starts (e.g. `claude` run in a terminal). A manual \"Select Live Session\" pick or Mock Mode pauses it."
+          "description": "Track Claude Code sessions running in this workspace automatically, including ones started later, such as `claude` run in a terminal. Mock Mode pauses it."
         },
         "claudeAgentLens.commitLimit": {
           "type": "number",
@@ -190,6 +228,128 @@
           "default": 1500,
           "minimum": 500,
           "description": "Fallback polling interval for session logs."
+        },
+        "claudeAgentLens.view": {
+          "type": "object",
+          "markdownDescription": "The **Customize view** button in the dashboard edits this setting.\n\n- `sections`: which dashboard sections are shown\n- `fields`: which details are shown on rows\n- `worktreeScope`: `committed` (Worktrees this session committed to), `active` (Worktrees this session committed to or worked in) or `all` (Every worktree in the repository)\n- `layout`: panel layout saved by the dashboard\n\nMissing or invalid entries fall back to their defaults.",
+          "default": {
+            "sections": {
+              "glance": true,
+              "agents": true,
+              "activity": true,
+              "worktrees": true,
+              "commits": true,
+              "sessionInfo": true,
+              "graph": true,
+              "inspector": true
+            },
+            "fields": {
+              "agentIds": true,
+              "model": false,
+              "timestamps": true,
+              "errorCounts": true,
+              "paths": false
+            },
+            "worktreeScope": "committed"
+          },
+          "additionalProperties": false,
+          "properties": {
+            "sections": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "glance": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "At-a-glance strip above the detail view."
+                },
+                "agents": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Agent tree."
+                },
+                "activity": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Activity timeline and terminal tabs."
+                },
+                "worktrees": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Worktree list."
+                },
+                "commits": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Commit graph."
+                },
+                "sessionInfo": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Session info section."
+                },
+                "graph": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Agent graph."
+                },
+                "inspector": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Node inspector."
+                }
+              }
+            },
+            "fields": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "agentIds": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Short agent ids next to the agent type."
+                },
+                "model": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Model name."
+                },
+                "timestamps": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Times on rows."
+                },
+                "errorCounts": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Error counts on agents."
+                },
+                "paths": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Worktree paths next to branch names."
+                }
+              }
+            },
+            "worktreeScope": {
+              "type": "string",
+              "enum": [
+                "committed",
+                "active",
+                "all"
+              ],
+              "default": "committed",
+              "enumDescriptions": [
+                "Worktrees this session committed to.",
+                "Worktrees this session committed to or worked in.",
+                "Every worktree in the repository."
+              ]
+            },
+            "layout": {
+              "type": "object",
+              "description": "Panel layout of the dashboard, saved by the dashboard itself. Remove it to restore the default layout."
+            }
+          }
         }
       }
     }
@@ -205,10 +365,16 @@
   },
   "devDependencies": {
     "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/vscode": "1.90.0",
     "@vscode/vsce": "4.1.1",
+    "@xyflow/react": "13.0.3",
+    "dockview-core": "8.11.0",
     "esbuild": "0.28.2",
     "playwright": "1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

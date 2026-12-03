@@ -1,5 +1,7 @@
 // DEV ONLY: builds a static browser preview of the webview fed with MOCK ViewModels.
 //   node scripts/preview.mjs            → preview/index.html?scenario=<id>&theme=dark|light
+//   Board of tracked sessions:            index.html?board=3[&focus=mock:ingest]
+//   View prefs:                           &hide=agents,commits (sections)  &show=model,paths (details)  &nofield=timestamps
 //   node scripts/preview.mjs --no-build → skip scripts/build.mjs (used by screenshots.mjs after one build)
 // No server: the page is opened from file://. Uses the same webviewHtml() + webview bundle as the extension.
 import * as esbuild from 'esbuild';
@@ -40,7 +42,8 @@ if (existsSync(modelsDir)) {
 // Shim for acquireVsCodeApi: plays the extension host, speaking the real protocol:
 // model (activities: []) → activities reset + row batches → activityDetail / commitDetail / loadMoreCommits on request.
 const shim = `
-import { scenarios, commitDetailText, lighten, stressScenario } from './scripts/sample-model.ts';
+import { scenarios, commitDetailText, lighten, stressScenario, boardPanes, boardScenario } from './scripts/sample-model.ts';
+import { DEFAULT_VIEW_PREFS } from './src/shared/types.ts';
 const params = new URLSearchParams(location.search);
 const nonce = document.currentScript && document.currentScript.nonce;
 const BATCH = 500;
@@ -57,7 +60,23 @@ function loadPipeline(name) {
   });
 }
 
-let scn, model, rows, state;
+let scn, model, rows, state, board = null;
+let prefs = structuredClone(DEFAULT_VIEW_PREFS);
+for (const k of (params.get('hide') ?? '').split(',').filter(Boolean)) if (k in prefs.sections) prefs.sections[k] = false;
+for (const k of (params.get('show') ?? '').split(',').filter(Boolean)) if (k in prefs.fields) prefs.fields[k] = true;
+for (const k of (params.get('nofield') ?? '').split(',').filter(Boolean)) if (k in prefs.fields) prefs.fields[k] = false;
+const useScenario = (id) => {
+  scn = scenarios.find((s) => s.id === id) ?? scenarios[0];
+  rows = scn.model.activities;
+  model = { ...structuredClone({ ...scn.model, activities: [] }) };
+};
+/** Board preview: the opened pane's model carries that pane's identity, as the host's would. */
+const usePane = (paneId) => {
+  useScenario(boardScenario[paneId]);
+  const pane = board.panes.find((p) => p.id === paneId);
+  if (pane && model.session) model.session = { ...model.session, sessionId: pane.id, title: pane.title };
+  if (pane?.project) model.project = pane.project;
+};
 export const ready = (async () => {
   const name = params.get('model');
   const t0 = performance.now();
@@ -73,6 +92,11 @@ export const ready = (async () => {
     }
   } else if (params.get('scenario') === 'stress-20k') {
     scn = stressScenario(Number(params.get('n') ?? 20000));
+  } else if (params.get('board')) {
+    const panes = boardPanes().slice(0, Math.max(1, Number(params.get('board')) || 3));
+    const focus = panes.some((p) => p.id === params.get('focus')) ? params.get('focus') : null;
+    board = { panes, focus: panes.length === 1 ? panes[0].id : focus };
+    scn = scenarios.find((s) => s.id === boardScenario[board.focus ?? panes[0].id]) ?? scenarios[0];
   } else {
     scn = scenarios.find((s) => s.id === params.get('scenario')) ?? scenarios[0];
   }
@@ -80,18 +104,18 @@ export const ready = (async () => {
   window.__amPreview.scenario = scn.id;
   rows = scn.model.activities;
   model = { ...structuredClone({ ...scn.model, activities: [] }) };
+  if (board?.focus) usePane(board.focus);
   const theme = params.get('theme') === 'light' || params.get('theme') === 'dark' ? params.get('theme') : scn.theme;
   document.body.classList.add(theme === 'light' ? 'vscode-light' : 'vscode-dark');
   document.title = 'Claude Agent Lens preview: ' + scn.id + ' (mock data)';
   state = { v: 1, ...scn.ui };
-  // Optional UI presets via query: agent=<agentId|root> tab= pane= commit=<sha prefix> wt=<path> open=1 follow=1
+  // Optional UI presets via query: agent=<agentId|root> tab= commit=<sha prefix> wt=<path> open=1 follow=1
   const qa = params.get('agent');
   if (qa) {
     const a = model.agents.find((x) => (qa === 'root' ? x.agentId === null : x.agentId === qa || x.key === qa));
     if (a) state.selectedAgent = a.key;
   }
   if (params.get('tab')) state.tab = params.get('tab');
-  if (params.get('pane')) state.pane = params.get('pane');
   if (params.get('commit')) state.selectedCommit = model.git.commits.find((c) => c.sha.startsWith(params.get('commit')))?.sha ?? null;
   if (params.get('wt')) state.selectedWorktree = params.get('wt');
   if (params.get('open') === '1') state.detailsOpen = true;
@@ -100,10 +124,20 @@ export const ready = (async () => {
 
 const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: msg }));
 const send = (msg, delay = 0) => setTimeout(() => dispatch(msg), delay);
-const EPOCH = 1;
+let EPOCH = 1;
+/** Inspect target per session, as the host stores it; replayed after the session's model. */
+const inspectStore = {};
 function sendAll() {
   window.__amPreview.t.post = performance.now();
+  if (board) {
+    dispatch({ type: 'prefs', prefs });
+    dispatch({ type: 'board', board });
+    // The host sends the model of the focused session only; the board itself needs none.
+    if (board.focus === null) { window.__amPreview.t.posted = performance.now(); return; }
+  } else if (params.get('hide') || params.get('show') || params.get('nofield')) dispatch({ type: 'prefs', prefs });
   dispatch({ type: 'model', model });
+  const key = board?.focus ?? scn.id;
+  if (key in inspectStore) dispatch({ type: 'inspect', target: inspectStore[key] });
   dispatch({ type: 'activities', epoch: EPOCH, reset: true, rows: rows.slice(0, BATCH), total: rows.length });
   for (let i = BATCH; i < rows.length; i += BATCH) {
     dispatch({ type: 'activities', epoch: EPOCH, reset: false, rows: rows.slice(i, i + BATCH), total: rows.length });
@@ -120,6 +154,21 @@ window.acquireVsCodeApi = () => ({
     window.__amPreview.posted.push(msg);
     if (msg.type === 'ready') setTimeout(sendAll, 0);
     else if (msg.type === 'refresh') send({ type: 'model', model });
+    else if (msg.type === 'setPrefs') { prefs = msg.prefs; send({ type: 'prefs', prefs }); }
+    else if (msg.type === 'inspect') inspectStore[board?.focus ?? scn.id] = msg.target;
+    else if (msg.type === 'trackSession') console.info('[preview] the host would open its session picker here');
+    else if (msg.type === 'focusSession' && board) {
+      board = { ...board, focus: msg.id };
+      if (msg.id) { usePane(msg.id); EPOCH++; setTimeout(sendAll, 0); }
+      else send({ type: 'board', board });
+    } else if (msg.type === 'untrackSession' && board) {
+      const panes = board.panes.filter((p) => p.id !== msg.id);
+      const focus = panes.length === 1 ? panes[0].id : board.focus === msg.id ? null : board.focus;
+      const changed = focus !== board.focus;
+      board = { panes, focus };
+      if (changed && focus) { usePane(focus); EPOCH++; setTimeout(sendAll, 0); }
+      else send({ type: 'board', board });
+    }
     else if (msg.type === 'commitDetail') send({ type: 'commitDetail', sha: msg.sha, text: commitDetailText(msg.sha, model) });
     else if (msg.type === 'activityDetail') {
       const d = scn.detail && scn.detail(msg.id);
@@ -154,6 +203,8 @@ await esbuild.build({
   target: 'es2022',
   outfile: join(out, 'preview.js'),
   logLevel: 'warning',
+  jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"development"' },
   plugins: [{
     name: 'shim',
     setup(b) {
@@ -163,7 +214,7 @@ await esbuild.build({
   }],
 });
 
-cpSync(join(root, 'webview', 'styles.css'), join(out, 'webview.css')); // same file build.mjs copies to dist/webview.css
+cpSync(join(root, 'dist', 'webview.css'), join(out, 'webview.css')); // bundled by build.mjs (styles.css + its @imports)
 cpSync(join(root, 'scripts', 'preview-theme.css'), join(out, 'preview-theme.css'));
 
 // Render the HTML with the real webviewHtml().

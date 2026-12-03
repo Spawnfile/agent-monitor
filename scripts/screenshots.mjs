@@ -19,6 +19,30 @@ const page0 = pathToFileURL(join(root, 'preview', 'index.html')).href;
 // hand-written samples in scripts/sample-model.ts when a model file is missing.
 const has = (m) => existsSync(join(root, 'preview', 'models', `${m}.json`));
 const pick = (model, query, fallback) => (has(model) ? `model=${model}&${query}` : `scenario=${fallback}`);
+// Drag a dock tab (pointer events, as a user would) and drop it on another panel: zone 'center' joins that
+// panel's group as a tab, 'left' / 'right' / 'top' / 'bottom' splits it.
+async function dragTab(page, title, target, zone = 'center') {
+  const t = await page.locator('.dv-tab', { hasText: title }).first().boundingBox();
+  const g = await page.locator(target).first().boundingBox();
+  const at = {
+    center: [g.x + g.width / 2, g.y + g.height / 2],
+    left: [g.x + 24, g.y + g.height / 2], right: [g.x + g.width - 24, g.y + g.height / 2],
+    top: [g.x + g.width / 2, g.y + 24], bottom: [g.x + g.width / 2, g.y + g.height - 24],
+  }[zone];
+  await page.mouse.move(t.x + 20, t.y + t.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + 60, t.y + t.height / 2, { steps: 5 });
+  await page.mouse.move(at[0], at[1], { steps: 15 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+}
+const groupOf = (page, panel) => page.locator('.dv-groupview', { has: page.locator(`.am-pc-${panel}`) });
+async function groupAction(page, panel, action) {
+  const g = groupOf(page, panel);
+  await g.hover();
+  await g.locator(action).click();
+}
+
 const shots = [
   { file: 'overview-live-mock-dark.png', q: pick('parallel-worktrees-mid', 'follow=1', 'overview'), theme: 'dark' },
   // Spec: nested agent with success + error + truncated output. The pipeline's nested agent only runs `ls`,
@@ -28,8 +52,32 @@ const shots = [
   { file: 'worktree-commit-graph-dark.png', q: pick('merge-detached', 'agent=mock-agent-1x&commit=398dd0a&wt=/mock/repo-wt/inspect', 'worktree-commit-graph'), theme: 'dark' },
   { file: 'replay-completed-light.png', q: pick('parallel-worktrees', '', 'replay-completed'), theme: 'light' },
   { file: 'empty-degraded-dark.png', q: pick('empty', '', 'empty-degraded'), theme: 'dark' },
-  { file: 'narrow-panel.png', q: pick('parallel-worktrees-mid', 'pane=agents&agent=mock-agent-0d', 'narrow'), theme: 'dark', width: 640 },
+  { file: 'narrow-panel.png', q: pick('parallel-worktrees-mid', 'agent=mock-agent-0d', 'narrow'), theme: 'dark', width: 640 },
   { file: 'long-names-1100-dark.png', q: 'scenario=long-names', theme: 'dark', width: 1100 },
+  { file: 'dock-default-dark.png', q: pick('parallel-worktrees-mid', '', 'overview'), theme: 'dark' },
+  { file: 'dock-default-light.png', q: pick('parallel-worktrees-mid', '', 'overview'), theme: 'light' },
+  {
+    // Rearranged by dragging: Activity joins the graph as a tab, the git tabs fold away, the Inspector takes the right column.
+    file: 'dock-rearranged-dark.png', q: pick('parallel-worktrees-mid', '', 'overview'), theme: 'dark',
+    act: async (page) => {
+      await dragTab(page, 'Activity', '.am-pc-graph', 'center');
+      await page.locator('.dv-tab', { hasText: 'Agent graph' }).click();
+      await groupAction(page, 'commits', '.ga-fold');
+      await page.locator('.react-flow__node').nth(1).click().catch(() => {});
+    },
+  },
+  {
+    file: 'dock-inspector-maximized-dark.png', q: pick('parallel-worktrees-mid', '', 'overview'), theme: 'dark',
+    act: async (page) => {
+      await page.locator('.react-flow__node').nth(1).click().catch(() => {});
+      await groupAction(page, 'inspector', '.ga-max');
+    },
+  },
+  { file: 'board-dark.png', q: 'board=3', theme: 'dark' },
+  { file: 'board-narrow-dark.png', q: 'board=3', theme: 'dark', width: 640 },
+  { file: 'board-light.png', q: 'board=3', theme: 'light' },
+  { file: 'customize-open-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark', act: (page) => page.click('[data-focus="customize"]') },
+  { file: 'detail-sections-hidden-dark.png', q: 'board=3&focus=mock:ingest&hide=glance,worktrees&nofield=timestamps', theme: 'dark' },
   { file: 'robustness-dark.png', q: pick('robustness', 'tab=terminal&agent=root', 'overview'), theme: 'dark', optional: true },
 ];
 const bench = process.argv.includes('--bench');
@@ -51,9 +99,12 @@ for (const s of shots.filter((x) => !only || x.file.startsWith(only))) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // The webview CSP has no 'unsafe-inline': any blocked style or script is a bug.
+  await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`)));
   await page.goto(`${page0}?${s.q}&theme=${s.theme}`);
   await page.waitForSelector('.shell');
   await page.waitForTimeout(400); // row batches, commit/activity detail round-trips, rAF renders
+  if (s.act) { await s.act(page); await page.waitForTimeout(150); }
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(outDir, s.file) });
   if (errors.length) { failed = true; console.error(`${s.file}: page errors:\n  ${errors.join('\n  ')}`); }

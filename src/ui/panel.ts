@@ -1,20 +1,34 @@
 // Singleton dashboard WebviewPanel (FR-02). Renders only the ViewModel; every incoming message is validated.
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import type { HostMessage } from '../shared/types';
-import type { MonitorController } from '../monitor/controller';
+import type { HostMessage, ViewPrefs } from '../shared/types';
+import type { Board } from '../monitor/board';
 import { routeWebviewMessage } from '../monitor/routing';
 import { webviewHtml } from './webviewHtml';
+
+/** What the panel asks of the extension beyond the board. */
+export interface PanelHost {
+  prefs(): ViewPrefs;
+  setPrefs(prefs: ViewPrefs): void;
+  trackSession(): void;
+  untrackSession(id: string): void;
+}
 
 export class DashboardPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private panelSubs: vscode.Disposable[] = [];
   private readonly subs: (() => void)[] = [];
 
-  constructor(private readonly extensionUri: vscode.Uri, private readonly controller: MonitorController) {
-    this.subs.push(controller.onModel((model) => this.post({ type: 'model', model })));
-    this.subs.push(controller.onSelect((agentKey) => this.post({ type: 'select', agentKey })));
-    this.subs.push(controller.onActivities((d) => this.post({ type: 'activities', ...d })));
+  constructor(private readonly extensionUri: vscode.Uri, private readonly board: Board, private readonly host: PanelHost) {
+    this.subs.push(board.onBoard((b) => this.post({ type: 'board', board: b })));
+    this.subs.push(board.onModel((model) => this.post({ type: 'model', model })));
+    this.subs.push(board.onSelect((agentKey) => this.post({ type: 'select', agentKey })));
+    this.subs.push(board.onActivities((d) => this.post({ type: 'activities', ...d })));
+    this.subs.push(board.onInspect((target) => this.post({ type: 'inspect', target })));
+  }
+
+  postPrefs(prefs: ViewPrefs): void {
+    this.post({ type: 'prefs', prefs });
   }
 
   show(): void {
@@ -51,29 +65,41 @@ export class DashboardPanel implements vscode.Disposable {
   }
 
   private onMessage(raw: unknown): void {
-    const c = this.controller;
+    const b = this.board;
     routeWebviewMessage(raw, {
       ready: () => {
         // (Re)loaded webview — e.g. after being hidden with retainContextWhenHidden=false.
         // Activities are never part of the model: full resync = reset + all rows in bounded batches.
-        this.post({ type: 'model', model: c.getModel() });
-        for (const d of c.activityResync()) this.post({ type: 'activities', ...d });
-        this.post({ type: 'select', agentKey: c.selectedAgent });
+        this.post({ type: 'prefs', prefs: this.host.prefs() });
+        this.post({ type: 'board', board: b.getBoard() });
+        const r = b.resync();
+        if (!r) return;
+        this.post({ type: 'model', model: r.model });
+        for (const d of r.activities) this.post({ type: 'activities', ...d });
+        this.post({ type: 'select', agentKey: r.select });
+        this.post({ type: 'inspect', target: b.inspectTarget });
       },
-      selectAgent: (key) => c.select(key),
+      selectAgent: (key) => b.focused.select(key),
       commitDetail: (sha) => {
+        const c = b.focused;
         void c.commitDetail(sha).then((text) => {
-          if (text !== undefined) this.post({ type: 'commitDetail', sha, text });
+          if (text !== undefined && b.focused === c) this.post({ type: 'commitDetail', sha, text });
         });
       },
       activityDetail: (id) => {
+        const c = b.focused;
         void c.activityDetail(id).then((msg) => {
-          if (msg) this.post({ type: 'activityDetail', ...msg });
+          if (msg && b.focused === c) this.post({ type: 'activityDetail', ...msg });
         });
       },
-      loadMoreCommits: () => c.loadMoreCommits(),
-      refresh: () => c.refresh(),
-      replay: (action, value) => c.replayControl(action, value),
+      loadMoreCommits: () => b.focused.loadMoreCommits(),
+      refresh: () => b.focused.refresh(),
+      replay: (action, value) => b.replay(action, value),
+      focusSession: (id) => b.setFocus(id),
+      untrackSession: (id) => this.host.untrackSession(id),
+      trackSession: () => this.host.trackSession(),
+      setPrefs: (prefs) => this.host.setPrefs(prefs),
+      inspect: (target) => b.setInspect(target),
     });
   }
 

@@ -66,6 +66,17 @@ function failureMessage(what: string, r: RunResult): string {
   return `${what} failed (exit ${String(r.code ?? '?')})`;
 }
 
+/** Paths of the worktrees of the repository containing `cwd` (bare and prunable ones left out); [] if none or git fails. */
+export async function listWorktreePaths(cwd: string, opts: GitOptions = {}): Promise<string[]> {
+  try {
+    if (!(await stat(cwd)).isDirectory()) return [];
+    const r = await run(cwd, ['worktree', 'list', '--porcelain'], opts);
+    return r.ok ? parseWorktreePorcelain(r.stdout).filter((w) => !w.bare && !w.prunable).map((w) => w.path) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function parseWorktreePorcelain(out: string): Worktree[] {
   const result: Worktree[] = [];
   const blocks = out.replace(/\r\n/g, '\n').split(/\n\n+/);

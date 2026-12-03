@@ -1,7 +1,7 @@
 // DEV PREVIEW ONLY — hand-written, synthetic ViewModels for the webview preview and screenshots.
 // All IDs, paths, commands and outputs are invented MOCK DATA. Nothing here comes from a real
 // Claude Code session or repository.
-import { PREVIEW_CHARS, type ActivityView, type AgentView, type CommitView, type GitView, type ToolResultSummary, type ToolResultView, type ViewModel, type WorktreeView } from '../src/shared/types';
+import { PREVIEW_CHARS, type ActivityView, type AgentView, type BoardPane, type CommitView, type GitView, type ToolResultSummary, type ToolResultView, type ViewModel, type WorktreeView } from '../src/shared/types';
 
 /** Activity as the host knows it (full result). The webview only ever receives the light form. */
 export type FullActivity = Omit<ActivityView, 'result' | 'seq'> & { seq?: number; result?: ToolResultView | ToolResultSummary };
@@ -355,3 +355,60 @@ export const scenarios: PreviewScenario[] = raw.map((r) => {
   return { ...r, model: { ...r.model, activities: rows }, detail: (id: string) => details.get(id) };
 });
 
+
+// ---------- board: several tracked sessions (?board=3) ----------
+// Pane ids map to the scenario shown when the pane is opened.
+export const boardScenario: Record<string, string> = {
+  'mock:ingest': 'overview',
+  'mock:uploader': 'replay-completed',
+  'mock:config': 'error',
+};
+
+export function boardPanes(): BoardPane[] {
+  const t = (hms: string): string => ts(hms);
+  return [
+    {
+      id: 'mock:ingest', title: 'Rate limiting for ingest API', project: ROOT, mode: 'mock', state: 'ok', running: true,
+      updatedAt: Date.UTC(2026, 10, 30, 14, 16, 58),
+      agents: [
+        { key: k(null), name: 'Lead agent', status: 'unknown', depth: 0, latest: { tool: 'Agent', summary: 'general-purpose: implement token-bucket limiter', state: 'pending', ts: t('14:04:10') } },
+        { key: k(ID_IMPL), name: 'general-purpose', shortId: ID_IMPL.slice(0, 7), status: 'unknown', depth: 1, worktree: 'feat/rate-limit',
+          latest: { tool: 'Bash', summary: 'npm run test:integration -- --grep "rate limit"', state: 'pending', ts: t('14:16:55') } },
+        { key: k(ID_TEST), name: 'test-writer', shortId: ID_TEST.slice(0, 7), status: 'completed', depth: 2, worktree: 'feat/rate-limit',
+          latest: { tool: 'Bash', summary: 'npx vitest run --reporter verbose', state: 'ok', ts: t('14:11:42') } },
+        { key: k(ID_DOCS), name: 'docs-writer', shortId: ID_DOCS.slice(0, 7), status: 'failed', depth: 1, worktree: 'docs/429-response',
+          latest: { tool: 'Bash', summary: 'npm run docs:lint', state: 'error', ts: t('14:12:40') } },
+      ],
+      worktrees: [
+        { path: WT_RL, name: 'feat/rate-limit', isMain: false, commits: 3, lastCommit: { sha: '71d2e9a' + fakeSha('c11').slice(7), subject: 'Wire limiter into ingest router' } },
+        { path: WT_DOCS, name: 'docs/429-response', isMain: false, commits: 1, lastCommit: { sha: fakeSha('c14'), subject: 'Document 429 responses and Retry-After' } },
+      ],
+      recentCommits: [
+        { sha: '71d2e9a' + fakeSha('c11').slice(7), subject: 'Wire limiter into ingest router', agentKey: k(ID_IMPL), agentName: 'general-purpose', worktree: 'feat/rate-limit', ts: Date.UTC(2026, 10, 30, 14, 15, 48) / 1000 },
+        { sha: fakeSha('c14'), subject: 'Document 429 responses and Retry-After', agentKey: k(ID_DOCS), agentName: 'docs-writer', worktree: 'docs/429-response', ts: Date.UTC(2026, 10, 30, 14, 12, 5) / 1000 },
+        { sha: fakeSha('c12'), subject: 'Add limiter unit tests', agentKey: k(ID_TEST), agentName: 'test-writer', worktree: 'feat/rate-limit', ts: Date.UTC(2026, 10, 30, 14, 9, 31) / 1000 },
+      ],
+    },
+    {
+      id: 'mock:uploader', title: 'Fix flaky upload retry test', project: '/work/demo-uploader', mode: 'mock', state: 'ok', running: false,
+      updatedAt: Date.UTC(2026, 10, 30, 13, 42, 11),
+      agents: [
+        { key: 'u:root', name: 'Lead agent', status: 'completed', depth: 0, latest: { tool: 'Bash', summary: 'npm test -- upload', state: 'ok', ts: t('13:41:50') } },
+        { key: 'u:explore', name: 'Explore', shortId: 'e0b1c2d', status: 'completed', depth: 1, latest: { tool: 'Grep', summary: 'pattern "retryDelay" in src/', state: 'ok', ts: t('13:20:04') } },
+      ],
+      worktrees: [
+        { path: '/work/demo-uploader', name: 'main', isMain: true, commits: 2, lastCommit: { sha: fakeSha('u2'), subject: 'Retry uploads on 503 with jittered backoff' } },
+      ],
+      recentCommits: [
+        { sha: fakeSha('u2'), subject: 'Retry uploads on 503 with jittered backoff', agentKey: 'u:root', agentName: 'Lead agent', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 40, 2) / 1000 },
+        { sha: fakeSha('u1'), subject: 'Make upload retry test use fake timers', agentKey: 'u:root', agentName: 'Lead agent', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 31, 47) / 1000 },
+      ],
+    },
+    {
+      id: 'mock:config', title: 'Migrate config loader to zod', project: '/work/demo-config', mode: 'mock', state: 'error', running: false,
+      message: 'EACCES: permission denied reading the session log.',
+      updatedAt: Date.UTC(2026, 10, 30, 12, 5, 0),
+      agents: [], worktrees: [], recentCommits: [],
+    },
+  ];
+}

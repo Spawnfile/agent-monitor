@@ -284,7 +284,7 @@ function terminalEntry(ctx: Ctx, a: ActivityView, open: boolean, d: Detail | und
       h('code', { class: 'term-cmd sel' }, d?.state === 'done' && d.command ? d.command : a.summary),
       h('span', { class: 'term-state' }, toolStateTag(a.state))),
     h('div', { class: 'term-meta' },
-      h('span', { title: a.ts ? fmtDateTime(a.ts) : 'No timestamp in source' }, a.ts ? fmtTime(a.ts) : 'time not recorded'),
+      h('span', { class: 'term-time', title: a.ts ? fmtDateTime(a.ts) : 'No timestamp in source' }, a.ts ? fmtTime(a.ts) : 'time not recorded'),
       h('span', null, agentLabel(ctx, a.agentKey)),
       a.cwd ? midText(a.cwd, { cls: 'mono term-cwd', tail: 22 }) : h('span', { class: 'muted' }, 'folder not recorded'),
       r && typeof r.exitCode === 'number'
@@ -322,7 +322,7 @@ function emptyState(ctx: Ctx, tab: Tab): HTMLElement {
   const filtered = f.category !== 'all' || f.status !== 'all' || f.q.trim() !== '';
   const who = ctx.ui.selectedAgent ? 'this agent' : 'this session';
   const note = filtered
-    ? emptyNote('Nothing matches the filters', 'Clear the filters in the top bar to see all activity.')
+    ? emptyNote('Nothing matches the filters', 'Clear the filters above to see all activity.')
     : tab === 'terminal'
       ? emptyNote(`No shell commands recorded for ${who}`, 'Shell tool calls appear here with their captured output.')
       : emptyNote(`No activity recorded for ${who}`, 'Tool calls and messages appear here as the log grows.');
@@ -332,6 +332,26 @@ function emptyState(ctx: Ctx, tab: Tab): HTMLElement {
 export function renderActivity(ctx: Ctx, opts: { defer?: boolean } = {}): HTMLElement {
   deferRows = !!opts.defer;
   try { return buildActivity(ctx); } finally { deferRows = false; }
+}
+
+function renderFilters(ctx: Ctx): HTMLElement {
+  const f = ctx.ui.filters;
+  const set = (patch: Partial<typeof f>): void => ctx.update({ filters: { ...ctx.ui.filters, ...patch } });
+  const filtered = f.category !== 'all' || f.status !== 'all' || f.q !== '';
+  return h('div', { class: 'filters', role: 'group', 'aria-label': 'Activity filters' },
+    h('label', { class: 'field field-search' }, h('span', { class: 'sr-only' }, 'Search activity'),
+      h('input', {
+        type: 'search', placeholder: 'Search  /', value: f.q, 'data-focus': 'f-q', spellcheck: 'false',
+        class: cls(f.q !== '' && 'is-active'), 'aria-keyshortcuts': '/', title: 'Search commands, output and paths (/)',
+        oninput: (e: Event) => set({ q: (e.target as HTMLInputElement).value }),
+      })),
+    h('label', { class: 'field' }, h('span', { class: 'sr-only' }, 'Tool category'),
+      h('select', { 'data-focus': 'f-cat', class: cls(f.category !== 'all' && 'is-active'), onchange: (e: Event) => set({ category: (e.target as HTMLSelectElement).value }) },
+        ['all', ...CATEGORIES].map((c) => h('option', { value: c, selected: f.category === c }, c === 'all' ? 'All tools' : c)))),
+    h('label', { class: 'field' }, h('span', { class: 'sr-only' }, 'Tool status'),
+      h('select', { 'data-focus': 'f-status', class: cls(f.status !== 'all' && 'is-active'), onchange: (e: Event) => set({ status: (e.target as HTMLSelectElement).value }) },
+        ['all', ...STATES].map((c) => h('option', { value: c, selected: f.status === c }, c === 'all' ? 'Any status' : c)))),
+    filtered ? h('button', { type: 'button', class: 'btn btn-link', 'data-focus': 'f-reset', onclick: () => ctx.update({ filters: { category: 'all', status: 'all', q: '' } }) }, 'Clear') : null);
 }
 
 function buildActivity(ctx: Ctx): HTMLElement {
@@ -373,7 +393,7 @@ function buildActivity(ctx: Ctx): HTMLElement {
     : null;
 
   return h('section', { class: 'panel panel-activity', 'aria-label': 'Activity' },
-    h('div', { class: 'activity-head' }, tablist, follow),
+    h('div', { class: 'activity-head' }, tablist, renderFilters(ctx), follow),
     sticky,
     ctx.ui.tab === 'terminal' ? renderTerminal(ctx, sh) : renderTimeline(ctx, tl));
 }

@@ -180,6 +180,16 @@ export function matchesWorkspace(cwd: string, workspaceRoots: string[], home: st
 /** Per-file head cache for repeated scans. Unchanged size → cached; grown → only the tail is re-read for new titles. */
 export type HeadCache = Map<string, { size: number; head: SessionHead }>;
 
+/**
+ * Roots a session cwd is matched against: the workspace folders plus every worktree of their Git repositories, so a
+ * session in a sibling linked worktree of an open repo counts as in this workspace. Duplicates dropped.
+ */
+export function workspaceMatchRoots(workspaceRoots: string[], worktreesPerRoot: string[][]): string[] {
+  const out: string[] = [];
+  for (const p of [...workspaceRoots, ...worktreesPerRoot.flat()]) if (!out.some((o) => samePath(o, p))) out.push(p);
+  return out;
+}
+
 export async function listSessions(root: string, workspaceRoots: string[], cache?: HeadCache): Promise<SessionInfo[]> {
   const projects = path.join(root, 'projects');
   const dirs = await readDirSafe(projects);

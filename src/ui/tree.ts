@@ -1,9 +1,9 @@
-// Sidebar agent tree (FR-01). Read-only view of the controller's ViewModel.
+// Sidebar agent tree (FR-01). Read-only view of the focused session's ViewModel (see Board).
 import * as vscode from 'vscode';
 import type { AgentView, ViewModel } from '../shared/types';
-import type { MonitorController } from '../monitor/controller';
+import type { Board } from '../monitor/board';
 import {
-  UNRESOLVED_ID, agentCounts, agentDescription, agentKeyFromCommandArg, agentLabel, buildAgentTree, modeDescription, statusIcon,
+  UNRESOLVED_ID, agentDescription, agentKeyFromCommandArg, agentLabel, buildAgentTree, modeDescription, statusIcon,
   statusTooltip, treeItemId, type AgentTree,
 } from '../monitor/treeModel';
 import type { PickerSession } from '../claude/discovery';
@@ -53,6 +53,8 @@ function tooltip(a: AgentView): vscode.MarkdownString {
 const SELECT_CMD = 'claudeAgentLens.tree.selectAgent';
 const OPEN_SESSION_CMD = 'claudeAgentLens.tree.openSession';
 const BACK_CMD = 'claudeAgentLens.back';
+const TRACK_CMD = 'claudeAgentLens.tree.track';
+const UNTRACK_CMD = 'claudeAgentLens.tree.untrack';
 
 export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<TreeNode | undefined>();
@@ -64,6 +66,7 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
   private readonly header: TreeNode = { kind: 'header' };
   private sessions: PickerSession[] = [];
   private sessionsLoaded = false;
+  private tracked: ReadonlySet<string> = new Set();
   screen: TreeScreen = 'sessions';
 
   setSessions(list: PickerSession[]): void {
@@ -74,6 +77,12 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
   }
 
   get sessionList(): PickerSession[] { return this.sessions; }
+
+  setTracked(ids: ReadonlySet<string>): void {
+    if ([...ids].join() === [...this.tracked].join()) return;
+    this.tracked = ids;
+    if (this.screen === 'sessions') this.changed.fire(undefined);
+  }
 
   setScreen(screen: TreeScreen): void {
     if (this.screen === screen) return;
@@ -106,7 +115,7 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
       if (el) return [];
       if (vm?.state === 'untrusted') return [];
       if (!this.sessions.length) return this.sessionsLoaded ? [] : [{ kind: 'info', text: 'Looking for Claude Code sessions…' }];
-      return groupSessions(this.sessions).map((g) => ({ kind: 'group', id: g.id, label: g.label, sessions: g.sessions }));
+      return groupSessions(this.sessions, this.tracked).map((g) => ({ kind: 'group', id: g.id, label: g.label, sessions: g.sessions }));
     }
     if (!vm || vm.mode === 'none') return []; // welcome content (package.json viewsWelcome) is shown instead
     if (!el) {
@@ -201,10 +210,11 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
 
   private sessionItem(s: PickerSession): vscode.TreeItem {
     const open = s.sessionId === this.openId;
+    const tracked = this.tracked.has(s.sessionId);
     const it = new vscode.TreeItem(sessionLabel(s), vscode.TreeItemCollapsibleState.None);
     it.id = `__session__:${s.sessionId}`;
-    it.description = sessionDescription(s, Date.now(), open);
-    const ic = sessionIcon(s, open);
+    it.description = sessionDescription(s, Date.now(), open, tracked);
+    const ic = sessionIcon(s, open, tracked);
     it.iconPath = new vscode.ThemeIcon(ic.icon, ic.color ? new vscode.ThemeColor(ic.color) : undefined);
     it.command = { command: OPEN_SESSION_CMD, title: 'Open session', arguments: [s.sessionId] };
     const m = md();
@@ -217,10 +227,11 @@ export class AgentTreeProvider implements vscode.TreeDataProvider<TreeNode>, vsc
     line('Session', sessionLabel(s));
     line('Name', s.running?.name);
     line('Status', s.running ? s.running.status ?? 'running' : 'not running');
+    line('Tracked', tracked ? 'yes, shown on the board' : undefined);
     line('Working dir', s.cwd);
     line('ID', s.sessionId);
     it.tooltip = m;
-    it.contextValue = s.running ? 'session.running' : 'session';
+    it.contextValue = tracked ? 'session.tracked' : 'session';
     it.accessibilityInformation = { label: `${sessionLabel(s)}, ${it.description}` };
     return it;
   }
@@ -236,8 +247,18 @@ export interface AgentTreeHandle extends vscode.Disposable {
   readonly screen: TreeScreen;
 }
 
-/** Wires the provider + TreeView to the controller: model updates, badge/description, selection sync. */
-export function registerAgentTree(controller: MonitorController, onOpenSession: (s: PickerSession) => void): AgentTreeHandle {
+export interface TreeActions {
+  /** Click on a session row that is not focused: track it (if needed) and focus it. */
+  open(s: PickerSession): void;
+  track(s: PickerSession): void;
+  untrack(id: string): void;
+}
+
+const sessionArg = (arg: unknown): PickerSession | undefined =>
+  arg && typeof arg === 'object' && (arg as TreeNode).kind === 'session' ? (arg as { session: PickerSession }).session : undefined;
+
+/** Wires the provider + TreeView to the board's focused session: model updates, badge/description, selection sync. */
+export function registerAgentTree(board: Board, actions: TreeActions): AgentTreeHandle {
   const provider = new AgentTreeProvider();
   const view = vscode.window.createTreeView('claudeAgentLens.agents', { treeDataProvider: provider, showCollapseAll: true });
 
@@ -245,10 +266,10 @@ export function registerAgentTree(controller: MonitorController, onOpenSession: 
     provider.setScreen(screen);
     view.title = screen === 'sessions' ? 'Sessions' : 'Agents';
     void vscode.commands.executeCommand('setContext', 'claudeAgentLens.screen', screen);
-    view.description = screen === 'agents' ? modeDescription(controller.getModel()) : undefined;
+    view.description = screen === 'agents' ? modeDescription(board.focused.getModel()) : undefined;
   };
 
-  let lastMode = controller.currentMode;
+  let lastMode = board.focused.currentMode;
   let lastSession: string | undefined;
   const apply = (vm: ViewModel): void => {
     provider.update(vm);
@@ -261,40 +282,58 @@ export function registerAgentTree(controller: MonitorController, onOpenSession: 
       lastSession = sid;
     }
     view.description = provider.screen === 'agents' ? modeDescription(vm) : undefined;
-    const c = agentCounts(vm);
-    view.badge = c.open > 0
-      ? { value: c.open, tooltip: `${c.open} of ${c.subagents} subagent(s) without completion evidence (running or unknown)` }
-      : undefined;
     view.message = vm.state === 'untrusted'
       ? 'Live monitoring is disabled in untrusted workspaces. Mock Mode still works.'
       : vm.mode === 'none' && vm.state === 'error' ? vm.message : undefined;
   };
 
   const subs: vscode.Disposable[] = [provider, view];
-  subs.push({ dispose: controller.onModel(apply) });
+  subs.push({ dispose: board.onModel(apply) });
+  subs.push({
+    dispose: board.onBoard((b) => {
+      provider.setTracked(new Set(b.panes.map((p) => p.id)));
+      const running = b.panes.filter((p) => p.running).length;
+      view.badge = running ? { value: running, tooltip: `${running} tracked session(s) running` } : undefined;
+      // The board overview has no session model: show the session list instead of the last focused agents.
+      if (b.focus === null && b.panes.length >= 2) {
+        setScreen('sessions');
+        lastMode = 'none';
+        lastSession = undefined;
+      }
+    }),
+  });
   setScreen('sessions');
-  apply(controller.getModel());
+  apply(board.focused.getModel());
 
   subs.push(vscode.commands.registerCommand(BACK_CMD, () => setScreen('sessions')));
   subs.push(vscode.commands.registerCommand('claudeAgentLens.showAgents', () => {
-    if (controller.currentMode !== 'none') setScreen('agents');
+    if (board.focused.currentMode !== 'none') setScreen('agents');
   }));
-  // Internal: click on a session row. The open session just switches the screen; another one is opened.
+  // Internal: click on a session row. The focused session just switches the screen; another one is focused.
   subs.push(vscode.commands.registerCommand(OPEN_SESSION_CMD, (arg: unknown) => {
     if (typeof arg !== 'string') return;
     const s = provider.sessionList.find((x) => x.sessionId === arg);
     if (!s) return;
-    if (controller.currentMode === 'live' && controller.getModel().session?.sessionId === arg) setScreen('agents');
-    else onOpenSession(s);
+    if (board.focus === arg) setScreen('agents');
+    else actions.open(s);
+  }));
+  // Inline row actions (contributed with `when: false` in the palette): the argument is the row's TreeNode.
+  subs.push(vscode.commands.registerCommand(TRACK_CMD, (arg: unknown) => {
+    const s = sessionArg(arg);
+    if (s) actions.track(s);
+  }));
+  subs.push(vscode.commands.registerCommand(UNTRACK_CMD, (arg: unknown) => {
+    const s = sessionArg(arg);
+    if (s) actions.untrack(s.sessionId);
   }));
 
   // Internal command (not contributed, so not in the palette). Fired only by user clicks / Enter on a node.
   subs.push(vscode.commands.registerCommand(SELECT_CMD, (arg: unknown) => {
     const key = agentKeyFromCommandArg(arg, provider.model);
-    if (key) controller.select(key);
+    if (key) board.focused.select(key);
   }));
   subs.push({
-    dispose: controller.onSelect((key) => {
+    dispose: board.onSelect((key) => {
       if (!key || !view.visible) return;
       const n = provider.nodeFor(key);
       if (!n) return;

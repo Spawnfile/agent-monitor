@@ -2,7 +2,7 @@
 // First glance per agent: status (icon + word), who, where (branch), what now (latest activity).
 import type { AgentView } from '../../src/shared/types';
 import { h, icon, cls, fmtTime, fmtDateTime, midText } from './dom';
-import { type Ctx, agentName, agentLabel, shortAgentId, statusTag, toolStateTag, sectionHead, emptyNote } from './ctx';
+import { type Ctx, agentName, agentLabel, shortAgentId, statusTag, toolStateTag, panelHead, emptyNote } from './ctx';
 import { wtPill } from './glance';
 import { agentGlance, agentGlanceText } from '../../src/shared/glance';
 
@@ -35,6 +35,7 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
   for (const l of children.values()) l.sort((x, y) => (x.agentId === null ? -1 : y.agentId === null ? 1 : byFirstTs(x, y)));
 
   const latest = ctx.store.latestByAgent;
+  const f = ctx.prefs.fields;
   const collapsed = new Set(ctx.ui.collapsed);
   const related = worktreeAgents(ctx);
   const tree = h('ul', { class: 'tree', role: 'tree', 'aria-label': 'Agent hierarchy', 'data-rove': 'tree' });
@@ -86,11 +87,12 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
     h('span', { class: 'tree-line1' },
       statusTag(a.status),
       h('span', { class: 'agent-name' }, agentName(a)),
-      a.agentId ? h('span', { class: 'agent-id mono' }, shortAgentId(a.agentId)) : null,
+      a.agentId && f.agentIds ? h('span', { class: 'agent-id mono' }, shortAgentId(a.agentId)) : null,
       a.worktreePaths.map((p) => wtPill(ctx, p)),
       h('span', { class: 'tree-meta' },
-        a.errorCount ? h('span', { class: 'err-count' }, `${a.errorCount} error${a.errorCount === 1 ? '' : 's'}`) : null,
-        a.lastTs ? h('span', { class: 'tree-time', title: `Last activity ${fmtDateTime(a.lastTs)}` }, fmtTime(a.lastTs)) : null)),
+        a.model && f.model ? h('span', { class: 'agent-model mono' }, a.model) : null,
+        a.errorCount && f.errorCounts ? h('span', { class: 'err-count' }, `${a.errorCount} error${a.errorCount === 1 ? '' : 's'}`) : null,
+        a.lastTs && f.timestamps ? h('span', { class: 'tree-time', title: `Last activity ${fmtDateTime(a.lastTs)}` }, fmtTime(a.lastTs)) : null)),
     nowLine,
     explain ? h('span', { class: 'tree-unresolved' }, icon('warning'), explain) : null);
 
@@ -130,7 +132,7 @@ export function renderAgentTree(ctx: Ctx): HTMLElement {
   }, `All agents (${agents.length})`);
 
   return h('section', { class: 'panel panel-agents', 'aria-label': 'Agents' },
-    sectionHead('Agents', agents.length ? h('span', { class: 'section-meta' }, agentGlanceText(agentGlance(agents))) : null),
+    panelHead('Agents', agents.length ? h('span', { class: 'section-meta' }, agentGlanceText(agentGlance(agents))) : null),
     h('div', { class: 'tree-scroll', 'data-scroll': 'tree', 'data-rove': 'tree' },
       agents.length ? [h('div', { class: 'tree-all-row' }, all), tree] : emptyNote('No agents yet', 'Agents appear here as soon as the session log mentions them.')));
 }
@@ -147,23 +149,22 @@ function row(label: string, value: Node | string | null | undefined | (Node | st
   return [h('dt', null, label), h('dd', null, value)];
 }
 
-export function renderDetails(ctx: Ctx): HTMLElement {
+/** Session id, folder and log diagnostics (Session info panel). */
+export function renderSessionInfo(ctx: Ctx): HTMLElement {
+  const m = ctx.model;
+  const d = m.diagnostics;
+  const ignored = Object.entries(d.ignoredTypes).map(([k, v]) => `${k} (${v})`).join(', ');
+  return h('section', { class: 'panel panel-info', 'aria-label': 'Session info', 'data-scroll': 'info' },
+    h('dl', { class: 'kv kv-info' },
+      row('Session ID', m.session ? h('span', { class: 'mono sel' }, m.session.sessionId) : 'none'),
+      row('Folder', m.session?.cwd ? midText(m.session.cwd, { cls: 'mono sel' }) : null),
+      row('Log lines', `${d.records} read, ${d.malformed} unreadable, ${d.duplicates} duplicates`),
+      row('Skipped types', ignored || null)));
+}
+
+export function renderDetails(ctx: Ctx): HTMLElement | null {
   const a = ctx.ui.selectedAgent ? ctx.agents.get(ctx.ui.selectedAgent) : undefined;
-  if (!a) {
-    // Progressive disclosure: session diagnostics stay folded away until asked for.
-    const m = ctx.model;
-    const d = m.diagnostics;
-    const ignored = Object.entries(d.ignoredTypes).map(([k, v]) => `${k} (${v})`).join(', ');
-    const info = h('details', { class: 'disclosure', open: ctx.ui.sessionInfoOpen },
-        h('summary', { 'data-focus': 'session-info' }, 'Session info'),
-        h('dl', { class: 'kv' },
-          row('Session ID', m.session ? h('span', { class: 'mono sel' }, m.session.sessionId) : 'none'),
-          row('Folder', m.session?.cwd ? midText(m.session.cwd, { cls: 'mono sel' }) : null),
-          row('Log lines', `${d.records} read, ${d.malformed} unreadable, ${d.duplicates} duplicates`),
-          row('Skipped types', ignored || null)));
-    info.addEventListener('toggle', () => { if (info.open !== ctx.ui.sessionInfoOpen) ctx.update({ sessionInfoOpen: info.open }); });
-    return h('section', { class: 'panel panel-details', 'aria-label': 'Session info' }, info);
-  }
+  if (!a) return null;
   const parent = a.parentKey ? ctx.agents.get(a.parentKey) : undefined;
   const details = h('details', { class: 'disclosure', open: ctx.ui.detailsOpen },
     h('summary', { 'data-focus': 'agent-details' }, `More about ${agentLabel(ctx, a.key)}: task, status evidence, parent, folders`),
