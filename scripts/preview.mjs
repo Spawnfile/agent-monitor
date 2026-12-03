@@ -1,6 +1,7 @@
 // DEV ONLY: builds a static browser preview of the webview fed with MOCK ViewModels.
 //   node scripts/preview.mjs            → preview/index.html?scenario=<id>&theme=dark|light
 //   Board of tracked sessions:            index.html?board=3[&focus=mock:ingest]
+//   README shots:                         &readme=1 → same data shown as a live session (no mock banner, badge or replay bar)
 //   View prefs:                           &hide=agents,commits (sections)  &show=model,paths (details)  &nofield=timestamps
 //   node scripts/preview.mjs --no-build → skip scripts/build.mjs (used by screenshots.mjs after one build)
 // No server: the page is opened from file://. Uses the same webviewHtml() + webview bundle as the extension.
@@ -42,7 +43,7 @@ if (existsSync(modelsDir)) {
 // Shim for acquireVsCodeApi: plays the extension host, speaking the real protocol:
 // model (activities: []) → activities reset + row batches → activityDetail / commitDetail / loadMoreCommits on request.
 const shim = `
-import { scenarios, commitDetailText, lighten, stressScenario, boardPanes, boardScenario } from './scripts/sample-model.ts';
+import { scenarios, commitDetailText, lighten, stressScenario, boardPanes as samplePanes, boardScenario, readmePane } from './scripts/sample-model.ts';
 import { DEFAULT_VIEW_PREFS } from './src/shared/types.ts';
 const params = new URLSearchParams(location.search);
 const nonce = document.currentScript && document.currentScript.nonce;
@@ -60,6 +61,23 @@ function loadPipeline(name) {
   });
 }
 
+// readme=1: present the sample data as a live session. Ids keep their shape (pane ids, activity ids, shas);
+// only visible text and the source mode change, so every round-trip still resolves.
+const README = params.get('readme') === '1';
+const boardPanes = () => (README ? samplePanes().map((p) => ({ ...p, ...readmePane[p.id] })) : samplePanes());
+const REWRITE = [
+  [' (mock)', ''], ['Mock Author <mock@example.invalid>', 'Sam Ortiz <sam@example.com>'], ['claude-mock-model', 'claude-opus-4-5'],
+  ['mock00000001', '8b2f61d0e4a7'], ['demo-ingest', 'ingest-api'], ['demo-uploader', 'uploader'], ['demo-config', 'config-service'],
+  ['/work/', '/home/dev/'], ['-work-', '-home-dev-'], ['@demo/', '@ingest/'], ['DEMO-142', 'ING-142'],
+];
+function asLive(msg) {
+  let json = JSON.stringify(msg);
+  for (const [a, b] of REWRITE) json = json.split(a).join(b);
+  const m = JSON.parse(json);
+  if (m.type === 'model' && m.model) { if (m.model.mode === 'mock') m.model.mode = 'live'; delete m.model.replay; }
+  if (m.type === 'board') m.board.panes = m.board.panes.map((p) => ({ ...p, mode: p.mode === 'mock' ? 'live' : p.mode }));
+  return m;
+}
 let scn, model, rows, state, board = null;
 let prefs = structuredClone(DEFAULT_VIEW_PREFS);
 for (const k of (params.get('hide') ?? '').split(',').filter(Boolean)) if (k in prefs.sections) prefs.sections[k] = false;
@@ -131,7 +149,7 @@ export const ready = (async () => {
   if (params.get('follow') === '1') state.follow = true;
 })();
 
-const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: msg }));
+const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: README ? asLive(msg) : msg }));
 const send = (msg, delay = 0) => setTimeout(() => dispatch(msg), delay);
 /** Inspect target per session, as the host stores it; replayed after the session's model. */
 const inspectStore = {};

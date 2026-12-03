@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0
+
+- **Several sessions on one screen**: Claude Code sessions running in the workspace are tracked on a board,
+  including sessions in linked worktrees of the same repository. Each pane shows the agents, what each one runs
+  now, a small agent tree and the session's latest commits. Add other sessions with **Track Session…**.
+- **Arrange your own dashboard**: every section is a panel. Drag a tab to place it left, right, above or below
+  another; resize, fold, maximize, close and add panels back; **Reset layout** restores the default. The layout
+  is saved.
+- **Panels per session**: add any panel for any tracked session, as many as you like, for example two agent
+  graphs side by side. Each tab shows the session's number and title.
+- **Agent graph and inspector**: the lead agent, its subagents, their terminal runs and the commits they made,
+  updated live. Select a node to see the task its parent gave it, the run that made a commit, output and exit
+  code.
+- **Customize view**: show or hide panels and details (agent ids, model, timestamps, error counts, worktree
+  paths) and choose which worktrees are listed. Stored in the `claudeAgentLens.view` setting.
+- **Worktrees this session committed to**: by default only worktrees with a commit from the session are listed,
+  instead of every worktree of the repository.
+- **Quiet commits**: `git commit -q` is attributed when the same `&&` chain prints the new hash with
+  `git rev-parse HEAD` or `git log -1`.
+- **New look**: graphite base from the icon with two accents, blue for running and selected, amber for
+  waiting; red stays for errors. Worktrees no longer get one colour each.
+- `claudeAgentLens.autoFollow` now tracks sessions instead of switching between them.
+
 ## 0.1.2
 
 - **Sessions in the sidebar**: running Claude Code sessions (from `~/.claude/sessions`, live processes only) are

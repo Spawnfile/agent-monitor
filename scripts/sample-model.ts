@@ -258,6 +258,67 @@ function longNames(): FullModel {
   return m;
 }
 
+// ---------- second session: a smaller, finished bug-fix run (board / compare views) ----------
+const SID_UP = '2d9e4b70-81c3-4f5a-a6d2-5e0c7b19f3a4';
+const ku = (id: string | null): string => `${SID_UP}:${id ?? 'root'}`;
+const UP_ROOT = '/work/demo-uploader';
+const tu = (hms: string): string => `2026-11-30T${hms}Z`;
+const ID_UP_EXPLORE = 'e0b1c2d94f17';
+const ID_UP_FIX = 'f3a96d21c0b8';
+
+function uploader(): FullModel {
+  const agents: AgentView[] = [
+    { key: ku(null), agentId: null, parentKey: null, parentResolved: true, description: 'Find out why the upload retry test fails intermittently on CI and fix it',
+      model: 'claude-mock-model', status: 'completed', statusEvidence: 'Final assistant turn ended with stop_reason end_turn',
+      launched: true, firstTs: tu('13:18:40'), lastTs: tu('13:42:11'), cwds: [UP_ROOT], worktreePaths: [UP_ROOT], toolCount: 6, errorCount: 0 },
+    { key: ku(ID_UP_EXPLORE), agentId: ID_UP_EXPLORE, parentKey: ku(null), parentResolved: true, agentType: 'Explore',
+      description: 'Locate the upload retry logic and every test that depends on its timing',
+      status: 'completed', statusEvidence: 'Task tool result returned to lead at 13:22:30',
+      launched: true, firstTs: tu('13:19:02'), lastTs: tu('13:22:30'), cwds: [UP_ROOT], worktreePaths: [UP_ROOT], toolCount: 5, errorCount: 0 },
+    { key: ku(ID_UP_FIX), agentId: ID_UP_FIX, parentKey: ku(null), parentResolved: true, agentType: 'general-purpose',
+      description: 'Make the upload retry test deterministic: replace real sleeps with fake timers and assert the backoff schedule',
+      status: 'completed', statusEvidence: 'Task tool result returned to lead at 13:32:10',
+      launched: true, firstTs: tu('13:23:05'), lastTs: tu('13:32:10'), cwds: [UP_ROOT], worktreePaths: [UP_ROOT], toolCount: 7, errorCount: 1 },
+  ];
+  const A: FullActivity[] = [
+    { id: 'u-m1', agentKey: ku(null), kind: 'message', role: 'user', ts: tu('13:18:40'), summary: 'The upload retry test fails about 1 in 10 CI runs. Find out why and fix it.' },
+    { id: 'u-t1', agentKey: ku(null), kind: 'tool', tool: 'Agent', category: 'agent', ts: tu('13:19:02'), summary: 'Explore: find retry logic and timing-dependent tests', state: 'ok', result: res({ preview: 'Retry lives in src/upload/retry.ts; test/upload.retry.test.ts sleeps 250 ms between attempts.' }), resultTs: tu('13:22:30') },
+    { id: 'u-t2', agentKey: ku(ID_UP_EXPLORE), kind: 'tool', tool: 'Grep', category: 'search', ts: tu('13:20:04'), summary: 'pattern "retryDelay" in src/', state: 'ok', cwd: UP_ROOT, result: res({ preview: 'src/upload/retry.ts:12\nsrc/upload/client.ts:47' }), resultTs: tu('13:20:05') },
+    { id: 'u-t3', agentKey: ku(ID_UP_EXPLORE), kind: 'tool', tool: 'Read', category: 'read', ts: tu('13:20:40'), summary: 'test/upload.retry.test.ts', state: 'ok', cwd: UP_ROOT, result: res({ preview: '96 lines read' }), resultTs: tu('13:20:40') },
+    { id: 'u-t4', agentKey: ku(null), kind: 'tool', tool: 'Agent', category: 'agent', ts: tu('13:23:05'), summary: 'general-purpose: make retry test deterministic', state: 'ok', result: res({ preview: 'Test now uses fake timers; 50 consecutive runs green.' }), resultTs: tu('13:32:10') },
+    { id: 'u-t5', agentKey: ku(ID_UP_FIX), kind: 'tool', tool: 'Bash', category: 'shell', ts: tu('13:24:10'), summary: 'npx vitest run test/upload.retry.test.ts --repeat 20', state: 'error', cwd: UP_ROOT,
+      result: res({ preview: 'FAIL test/upload.retry.test.ts > retries a 503 three times (2 of 20 runs)', stdout: ' Tests  2 failed | 38 passed (40)', stderr: 'AssertionError: expected 2 to be 3', isError: true, exitCode: 1 }), resultTs: tu('13:24:52') },
+    { id: 'u-t6', agentKey: ku(ID_UP_FIX), kind: 'tool', tool: 'Edit', category: 'edit', ts: tu('13:27:30'), summary: 'test/upload.retry.test.ts (vi.useFakeTimers, advance by backoff)', state: 'ok', cwd: UP_ROOT, result: res({ preview: 'Applied 3 edits' }), resultTs: tu('13:27:30') },
+    { id: 'u-t7', agentKey: ku(ID_UP_FIX), kind: 'tool', tool: 'Bash', category: 'shell', ts: tu('13:29:12'), summary: 'npx vitest run test/upload.retry.test.ts --repeat 50', state: 'ok', cwd: UP_ROOT,
+      result: res({ preview: 'Tests  100 passed (100)', stdout: ' Tests  100 passed (100)', stderr: '' }), resultTs: tu('13:30:01') },
+    { id: 'u-t8', agentKey: ku(ID_UP_FIX), kind: 'tool', tool: 'Bash', category: 'shell', ts: tu('13:31:46'), summary: 'git commit -am "Make upload retry test use fake timers"', state: 'ok', cwd: UP_ROOT,
+      result: res({ preview: '[main 5a7c3e1] Make upload retry test use fake timers', stdout: '[main 5a7c3e1] Make upload retry test use fake timers\n 1 file changed, 22 insertions(+), 9 deletions(-)', stderr: '' }), resultTs: tu('13:31:47') },
+    { id: 'u-t9', agentKey: ku(null), kind: 'tool', tool: 'Edit', category: 'edit', ts: tu('13:36:20'), summary: 'src/upload/retry.ts (jittered backoff on 503)', state: 'ok', cwd: UP_ROOT, result: res({ preview: 'Applied 2 edits' }), resultTs: tu('13:36:20') },
+    { id: 'u-t10', agentKey: ku(null), kind: 'tool', tool: 'Bash', category: 'shell', ts: tu('13:39:58'), summary: 'git commit -am "Retry uploads on 503 with jittered backoff"', state: 'ok', cwd: UP_ROOT,
+      result: res({ preview: '[main c18f9b4] Retry uploads on 503 with jittered backoff', stdout: '[main c18f9b4] Retry uploads on 503 with jittered backoff\n 1 file changed, 11 insertions(+), 3 deletions(-)', stderr: '' }), resultTs: tu('13:40:02') },
+    { id: 'u-t11', agentKey: ku(null), kind: 'tool', tool: 'Bash', category: 'shell', ts: tu('13:41:50'), summary: 'npm test -- upload', state: 'ok', cwd: UP_ROOT, result: res({ preview: 'Tests  41 passed (41)' }), resultTs: tu('13:42:05') },
+  ];
+  const U2 = 'c18f9b4' + fakeSha('u2').slice(7);
+  const U1 = '5a7c3e1' + fakeSha('u1').slice(7);
+  const U0 = fakeSha('u0');
+  const B = Date.UTC(2026, 10, 30, 13, 0, 0) / 1000;
+  const commits: CommitView[] = [
+    { sha: U2, parents: [U1], subject: 'Retry uploads on 503 with jittered backoff', authorTs: B + 40 * 60, refs: ['HEAD -> main'], worktreeHeads: [UP_ROOT],
+      attributions: [{ agentKey: ku(null), confidence: 'verified', evidence: 'git commit stdout "[main c18f9b4]" at 13:40:02 matches repo commit', activityId: 'u-t10' }] },
+    { sha: U1, parents: [U0], subject: 'Make upload retry test use fake timers', authorTs: B + 31 * 60, refs: [], worktreeHeads: [],
+      attributions: [{ agentKey: ku(ID_UP_FIX), confidence: 'verified', evidence: 'git commit stdout "[main 5a7c3e1]" at 13:31:47 matches repo commit', activityId: 'u-t8' }] },
+    { sha: U0, parents: [fakeSha('u-1')], subject: 'Stream large uploads in 8 MiB chunks', authorTs: B - 3 * 3600, refs: ['origin/main'], worktreeHeads: [], attributions: [] },
+  ];
+  return {
+    mode: 'mock', state: 'ok', project: UP_ROOT,
+    session: { sessionId: SID_UP, title: 'Fix flaky upload retry test (mock)', cwd: UP_ROOT, mtimeMs: Date.UTC(2026, 10, 30, 13, 42, 11), file: '~/.claude/projects/-work-demo-uploader/2d9e4b70.jsonl (mock)' },
+    agents, activities: A.sort((x, y) => (x.ts ?? '').localeCompare(y.ts ?? '')),
+    git: { state: 'ok', repoRoot: UP_ROOT, worktrees: [{ path: UP_ROOT, head: U2, branch: 'main', detached: false, isMain: true, prunable: false, agentKeys: [ku(null), ku(ID_UP_EXPLORE), ku(ID_UP_FIX)] }], commits, limit: commits.length, truncated: true },
+    updatedAt: Date.UTC(2026, 10, 30, 13, 42, 11),
+    diagnostics: { records: 138, malformed: 0, ignoredTypes: {}, duplicates: 0 },
+  };
+}
+
 export const commitDetailText = (sha: string, m: Pick<ViewModel, 'git'>): string => {
   const c = m.git.commits.find((x) => x.sha === sha);
   if (!c) return '';
@@ -269,9 +330,9 @@ export const commitDetailText = (sha: string, m: Pick<ViewModel, 'git'>): string
     '',
     `    ${c.subject}`,
     '',
-    ' packages/limiter/src/bucket.ts   | 84 ++++++++++++++++++++++++',
-    ' packages/limiter/src/index.ts    | 12 ++++',
-    ' 2 files changed, 96 insertions(+)',
+    ...(m.git.repoRoot === UP_ROOT
+      ? [' test/upload.retry.test.ts | 31 ++++++++++++++++++++---------', ' 1 file changed, 22 insertions(+), 9 deletions(-)']
+      : [' packages/limiter/src/bucket.ts   | 84 ++++++++++++++++++++++++', ' packages/limiter/src/index.ts    | 12 ++++', ' 2 files changed, 96 insertions(+)']),
   ].join('\n');
 };
 
@@ -304,6 +365,7 @@ const raw: (Omit<PreviewScenario, 'model'> & { model: FullModel })[] = [
   { id: 'no-session', label: 'No session selected', theme: 'dark', model: empty({ mode: 'none', state: 'no-session', git: { state: 'disabled', worktrees: [], commits: [], limit: 100, truncated: false } }), ui: {} },
   { id: 'untrusted', label: 'Untrusted workspace', theme: 'dark', model: empty({ mode: 'none', state: 'untrusted', git: { state: 'disabled', worktrees: [], commits: [], limit: 100, truncated: false } }), ui: {} },
   { id: 'error', label: 'Log read error + Git missing', theme: 'dark', model: empty({ state: 'error', message: 'EACCES: permission denied reading session log', git: { state: 'git-missing', worktrees: [], commits: [], limit: 100, truncated: false } }), ui: {} },
+  { id: 'uploader', label: 'Second session: finished bug fix on main (mock)', theme: 'dark', model: uploader(), ui: { tab: 'timeline' } },
   { id: 'loading', label: 'Loading', theme: 'dark', model: empty({ state: 'loading' }), ui: {} },
   {
     // Mirrors what real sessions look like: Claude Code's own worktrees under .claude/worktrees with long
@@ -360,7 +422,7 @@ export const scenarios: PreviewScenario[] = raw.map((r) => {
 // Pane ids map to the scenario shown when the pane is opened.
 export const boardScenario: Record<string, string> = {
   'mock:ingest': 'overview',
-  'mock:uploader': 'replay-completed',
+  'mock:uploader': 'uploader',
   'mock:config': 'error',
 };
 
@@ -393,15 +455,16 @@ export function boardPanes(): BoardPane[] {
       id: 'mock:uploader', title: 'Fix flaky upload retry test', project: '/work/demo-uploader', mode: 'mock', state: 'ok', running: false,
       updatedAt: Date.UTC(2026, 10, 30, 13, 42, 11),
       agents: [
-        { key: 'u:root', name: 'Lead agent', status: 'completed', depth: 0, latest: { tool: 'Bash', summary: 'npm test -- upload', state: 'ok', ts: t('13:41:50') } },
-        { key: 'u:explore', name: 'Explore', shortId: 'e0b1c2d', status: 'completed', depth: 1, latest: { tool: 'Grep', summary: 'pattern "retryDelay" in src/', state: 'ok', ts: t('13:20:04') } },
+        { key: ku(null), name: 'Lead agent', status: 'completed', depth: 0, latest: { tool: 'Bash', summary: 'npm test -- upload', state: 'ok', ts: t('13:41:50') } },
+        { key: ku(ID_UP_EXPLORE), name: 'Explore', shortId: ID_UP_EXPLORE.slice(0, 7), status: 'completed', depth: 1, latest: { tool: 'Read', summary: 'test/upload.retry.test.ts', state: 'ok', ts: t('13:20:40') } },
+        { key: ku(ID_UP_FIX), name: 'general-purpose', shortId: ID_UP_FIX.slice(0, 7), status: 'completed', depth: 1, latest: { tool: 'Bash', summary: 'git commit -am "Make upload retry test use fake timers"', state: 'ok', ts: t('13:31:46') } },
       ],
       worktrees: [
-        { path: '/work/demo-uploader', name: 'main', isMain: true, commits: 2, lastCommit: { sha: fakeSha('u2'), subject: 'Retry uploads on 503 with jittered backoff' } },
+        { path: '/work/demo-uploader', name: 'main', isMain: true, commits: 2, lastCommit: { sha: 'c18f9b4' + fakeSha('u2').slice(7), subject: 'Retry uploads on 503 with jittered backoff' } },
       ],
       recentCommits: [
-        { sha: fakeSha('u2'), subject: 'Retry uploads on 503 with jittered backoff', agentKey: 'u:root', agentName: 'Lead agent', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 40, 2) / 1000 },
-        { sha: fakeSha('u1'), subject: 'Make upload retry test use fake timers', agentKey: 'u:root', agentName: 'Lead agent', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 31, 47) / 1000 },
+        { sha: 'c18f9b4' + fakeSha('u2').slice(7), subject: 'Retry uploads on 503 with jittered backoff', agentKey: ku(null), agentName: 'Lead agent', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 40, 2) / 1000 },
+        { sha: '5a7c3e1' + fakeSha('u1').slice(7), subject: 'Make upload retry test use fake timers', agentKey: ku(ID_UP_FIX), agentName: 'general-purpose', worktree: 'main', ts: Date.UTC(2026, 10, 30, 13, 31, 47) / 1000 },
       ],
     },
     {
@@ -412,3 +475,19 @@ export function boardPanes(): BoardPane[] {
     },
   ];
 }
+
+/** readme=1 overrides: every pane reads as a healthy live session (no error pane on the board). */
+export const readmePane: Record<string, Partial<BoardPane>> = {
+  'mock:config': {
+    state: 'ok', message: undefined, running: true, updatedAt: Date.UTC(2026, 10, 30, 14, 15, 20),
+    agents: [
+      { key: 'cfg:root', name: 'Lead agent', status: 'unknown', depth: 0, latest: { tool: 'Agent', summary: 'general-purpose: port env parsing to zod schemas', state: 'pending', ts: ts('14:02:12') } },
+      { key: 'cfg:schema', name: 'general-purpose', shortId: '3c7e1a0', status: 'unknown', depth: 1, worktree: 'feat/zod-config',
+        latest: { tool: 'Edit', summary: 'src/config/schema.ts (z.object for database + queue)', state: 'ok', ts: ts('14:15:02') } },
+    ],
+    worktrees: [{ path: '/work/demo-config-wt/zod', name: 'feat/zod-config', isMain: false, commits: 1, lastCommit: { sha: fakeSha('z1'), subject: 'Add zod schema for server config' } }],
+    recentCommits: [
+      { sha: fakeSha('z1'), subject: 'Add zod schema for server config', agentKey: 'cfg:schema', agentName: 'general-purpose', worktree: 'feat/zod-config', ts: Date.UTC(2026, 10, 30, 14, 9, 40) / 1000 },
+    ],
+  },
+};

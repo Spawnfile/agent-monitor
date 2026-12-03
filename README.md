@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://marketplace.visualstudio.com/items?itemName=AlperEkmekci.claude-agent-lens"><img src="https://img.shields.io/badge/VS_Code_Marketplace-v0.1.1-007ACC?style=flat-square" alt="VS Code Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=AlperEkmekci.claude-agent-lens"><img src="https://img.shields.io/badge/VS_Code_Marketplace-v0.2.0-007ACC?style=flat-square" alt="VS Code Marketplace"></a>
   <a href="https://github.com/Spawnfile/claude-agent-lens/actions/workflows/ci.yml"><img src="https://github.com/Spawnfile/claude-agent-lens/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Spawnfile/claude-agent-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Linux_%7C_Windows-supported-555?style=flat-square" alt="Linux and Windows">
@@ -25,16 +25,16 @@
 </p>
 
 <p align="center">
-  <sub>Version 0.1.1 · Developed by <a href="https://marketplace.visualstudio.com/publishers/AlperEkmekci">Alper Ekmekci</a> · 100% local, read-only, no telemetry</sub>
+  <sub>Version 0.2.0 · Developed by <a href="https://marketplace.visualstudio.com/publishers/AlperEkmekci">Alper Ekmekci</a> · 100% local, read-only, no telemetry</sub>
 </p>
 
 ---
 
 ## 🔍 The problem
 
-When Claude Code splits a task across several subagents, your terminal shows one long stream of text. You can't easily tell which agent is doing what, which one is stuck, which command failed, or which commit came from whom.
+When Claude Code splits a task across several subagents, or you run several sessions at once, your terminals show long streams of text. You can't easily tell which agent is doing what, which one is stuck, which command failed, or which commit came from whom.
 
-Claude Agent Lens is designed for this kind of parallel work, including setups where each agent works in its own Git worktree. Every agent is shown with the worktree it ran in, and a commit is linked to an agent only when that agent's own `git commit` output shows it.
+Claude Agent Lens is designed for this kind of parallel work, including setups where each agent works in its own Git worktree. Every agent is shown with the worktree it ran in, and a commit is linked to an agent only when the output of that agent's own command shows its hash.
 
 ---
 
@@ -42,13 +42,17 @@ Claude Agent Lens is designed for this kind of parallel work, including setups w
 
 | | You see | So you can |
 |---|---|---|
-| 🤖 **Agents** | The lead agent and its subagents as a tree, with status and current step | Follow parallel work at a glance |
-| ⚡ **Activity** | Every file read, edit and command, with output and errors | Find what failed and why |
-| 🌿 **Git** | Which agent worked in which worktree and made which commit | Trust changes based on evidence |
+| 🗂️ **Sessions** | Every Claude Code session in the workspace on one board, each with its agents and latest commits | Watch parallel sessions side by side |
+| 🤖 **Agents** | The lead agent, its subagents, their commands and commits as a live graph | Follow who does what, as it happens |
+| 🔎 **Details** | The task an agent was given, each command with its output and exit code | Find what failed and why |
+| 🌿 **Git** | The worktrees a session committed to, and which agent made each commit | Trust changes based on evidence |
+| 🧩 **Layout** | Panels you drag, resize, fold and add per session | Keep exactly the views you need |
 
-![Claude Agent Lens dashboard](docs/screenshots/overview-live-mock-dark.png)
+![Several sessions on one board](docs/screenshots/readme-board.png)
 
-![Commit graph with agent attribution](docs/screenshots/worktree-commit-graph-dark.png)
+![Agent graph with the task behind a commit](docs/screenshots/readme-graph.png)
+
+![Two sessions side by side](docs/screenshots/readme-compare.png)
 
 ---
 
@@ -60,7 +64,8 @@ code --install-extension AlperEkmekci.claude-agent-lens
 
 1. Open your Git repository and click the **Claude Agent Lens** icon in the Activity Bar.
 2. Run `claude` in the terminal and give it a task.
-3. Choose **Select Live Session**. Agents, activity and commits appear as they happen.
+3. Open the dashboard. The session appears on its own; add sessions from other folders with **Track Session…**.
+4. Use **Customize** or drag panel tabs to arrange the view.
 
 ---
 

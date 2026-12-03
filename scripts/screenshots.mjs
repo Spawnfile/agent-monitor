@@ -60,6 +60,17 @@ async function compare(page) {
   await addPanel(page, 'graph', 'mock:uploader');
   await addPanel(page, 'activity', 'mock:uploader');
 }
+const nodeText = (page, panel, text) => page.locator(`.am-slot[data-pid="${panel}"] .react-flow__node`, { hasText: text }).first().click();
+// Fit, then zoom out one notch so edge nodes keep some margin.
+const fit = async (page, panel, notch = 60) => {
+  const slot = page.locator(`.am-slot[data-pid="${panel}"]`);
+  await slot.locator('button', { hasText: /^Fit$/ }).first().click();
+  await page.waitForTimeout(300);
+  const b = await slot.locator('.react-flow').first().boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.wheel(0, notch);
+  await page.waitForTimeout(300);
+};
 const node = (page, panel, i) => page.locator(`.am-slot[data-pid="${panel}"] .react-flow__node`).nth(i).click();
 
 const shots = [
@@ -115,6 +126,42 @@ const shots = [
     file: 'add-panel-popover-dark.png', q: 'board=3&focus=mock:ingest', theme: 'dark',
     act: (page) => groupAction(page, 'activity', '.ga-add'),
   },
+  // README shots: readme=1 shows the sample sessions as live ones; `clean` fails the run if Mock Mode leaks into the page.
+  { file: 'readme-board.png', q: 'board=3&readme=1', theme: 'dark', clean: true },
+  {
+    // Second session's graph docked under the first, so both graphs get the full column width.
+    file: 'readme-compare.png', q: 'board=3&focus=mock:ingest&readme=1&hide=glance', theme: 'dark', clean: true,
+    act: async (page) => {
+      await page.click('[data-focus="customize"]');
+      await page.click('[data-focus="pref-p-activity"]');
+      await page.keyboard.press('Escape');
+      await addPanel(page, 'graph', 'mock:uploader');
+      await dragTab(page, 'Fix flaky upload', '.dv-groupview:has(.am-pc-graph)', 'bottom');
+      // Widen the graph column, then give the Inspector most of the right column's height.
+      const sash = async (x, y, dx, dy) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, { steps: 10 }); await page.mouse.up(); await page.waitForTimeout(300); };
+      const ins = await groupOf(page, 'inspector').boundingBox();
+      await sash(ins.x - 1, ins.y + 200, 300, 0);
+      const com = await groupOf(page, 'commits').boundingBox();
+      await sash(com.x + com.width / 2, com.y - 1, 0, 120); // keep the Inspector shorter than its content: .in-session grows to fill spare height
+      await nodeText(page, 'graph~2', '5a7c3e1');
+      await fit(page, 'graph');
+      await fit(page, 'graph~2');
+      await page.mouse.move(700, 10);
+    },
+  },
+  {
+    file: 'readme-graph.png', q: 'board=3&focus=mock:ingest&readme=1', theme: 'dark', clean: true,
+    act: async (page) => {
+      await nodeText(page, 'graph', 'test-writer');
+      await fit(page, 'graph', 20);
+      const com = await groupOf(page, 'commits').boundingBox();
+      await page.mouse.move(com.x + com.width / 2, com.y - 1);
+      await page.mouse.down();
+      await page.mouse.move(com.x + com.width / 2, com.y + 110, { steps: 10 });
+      await page.mouse.up();
+      await page.mouse.move(700, 10);
+    },
+  },
   { file: 'robustness-dark.png', q: pick('robustness', 'tab=terminal&agent=root', 'overview'), theme: 'dark', optional: true },
 ];
 const bench = process.argv.includes('--bench');
@@ -143,6 +190,10 @@ for (const s of shots.filter((x) => !only || x.file.startsWith(only))) {
   await page.waitForTimeout(400); // row batches, commit/activity detail round-trips, rAF renders
   if (s.act) { await s.act(page); await page.waitForTimeout(150); }
   await page.evaluate(() => document.fonts.ready);
+  if (s.clean) {
+    const leak = await page.evaluate(() => document.body.innerText.match(/.{0,30}(mock|synthetic|scenario).{0,30}/i)?.[0]);
+    if (leak) errors.push(`readme shot shows Mock Mode text: "${leak}"`);
+  }
   await page.screenshot({ path: join(outDir, s.file) });
   if (errors.length) { failed = true; console.error(`${s.file}: page errors:\n  ${errors.join('\n  ')}`); }
   console.log(`wrote docs/screenshots/${s.file}`);
