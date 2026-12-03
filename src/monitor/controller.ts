@@ -1,9 +1,10 @@
 // Host-side orchestration: one active source (Live or Mock) → reducer → correlate → ViewModel.
 // No `vscode` import and no direct fs / child_process use: every side effect is an injected dependency,
 // so this module is unit-testable and Mock Mode provably never touches disk or Git.
+import type { CatchUpQueue } from './catchUpQueue';
 import { DEFAULT_VIEW_PREFS, type ActivityView, type GitView, type ReplayView, type SessionInfo, type ToolResultView, type ViewModel, type WorktreeScope } from '../shared/types';
 import type { FileRef, GitSnapshot, SessionSnapshot, SourceOp } from './contracts';
-import { activityDelta, applyOp, createState, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
+import { activityDelta, applyOp, createState, finishedShellCount, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
 import { committedWorktrees, correlate, isUnlistedClaudeWorktree } from './correlate';
 import { Replay, type ReplayClock, type ReplaySpeed } from '../mock/replay';
 import { getScenario, scenarios, type MockScenario } from '../mock/scenarios';
@@ -42,7 +43,8 @@ export interface ControllerDeps {
     pollMs: number,
     onError: (e: unknown) => void,
   ): LiveHandle;
-  collectGit(cwd: string, limit: number): Promise<GitSnapshot>;
+  /** `fresh`: bypass any shared/cached collection (a commit or new worktree was just seen). */
+  collectGit(cwd: string, limit: number, fresh?: boolean): Promise<GitSnapshot>;
   commitDetail(repoRoot: string, sha: string): Promise<string>;
   timers: Timers;
   /** Wall clock for ViewModel.updatedAt in Live mode. */
@@ -57,6 +59,8 @@ export interface ControllerOptions {
   commitLimit?: number;
   pollMs?: number;
   worktreeScope?: WorktreeScope;
+  /** Shared queue serialising the initial backlog parse of live sessions (absent: start immediately). */
+  catchUpQueue?: CatchUpQueue;
 }
 
 export interface OpenMockOptions {
@@ -119,10 +123,18 @@ export class MonitorController {
   private session: SessionInfo | undefined;
   private liveArgs: { session: SessionInfo; claudeRoot: string; workspaceRoots: string[] } | undefined;
   private loaded = false;
+  /** Initial backlog catch-up of the live source: git triggers from historic rows are coalesced into one request at its end. */
+  private catchingUp = false;
+  private catchUpTrigger = false;
+  /** Live source created but still waiting for its turn in the catch-up queue (no file reads yet). */
+  private queuedKey: string | undefined;
+  private readonly catchUpQueue: CatchUpQueue | undefined;
   private liveError: string | undefined;
   private gitCwd: string | undefined;
   private gitInFlight = false;
   private gitPending = false;
+  /** Next collection must bypass the shared cache (set by triggers, consumed by the run). */
+  private gitFresh = false;
   private gitTimer: unknown;
   private gitTriggers = { claims: 0, gitShells: 0 };
   private gitVersion = 0;
@@ -153,6 +165,7 @@ export class MonitorController {
   private worktreeScope: WorktreeScope;
 
   constructor(private readonly deps: ControllerDeps, opts: ControllerOptions = {}) {
+    this.catchUpQueue = opts.catchUpQueue;
     this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.gitIntervalMs = opts.gitIntervalMs ?? DEFAULT_GIT_INTERVAL_MS;
     this.commitLimit = opts.commitLimit ?? 100;
@@ -220,6 +233,11 @@ export class MonitorController {
     return true;
   }
 
+  /** Moves this session's backlog parse to the front of the catch-up queue (no-op once it started). */
+  prioritizeCatchUp(): void {
+    if (this.queuedKey !== undefined) this.catchUpQueue?.prioritize(this.queuedKey);
+  }
+
   /** Direct access for deterministic scripts/tests (jumpToEnd etc.). Undefined outside Mock Mode. */
   get replayHandle(): Replay | undefined { return this.replay; }
 
@@ -230,6 +248,13 @@ export class MonitorController {
     this.liveArgs = { session, claudeRoot, workspaceRoots: workspaceRoots.slice() };
     this.gitCwd = pickGitCwd(session.cwd, workspaceRoots);
     const gen = this.gen;
+    this.catchingUp = true;
+    this.catchUpTrigger = false;
+    const endCatchUp = (): void => {
+      if (gen !== this.gen) return;
+      this.catchingUp = false;
+      if (this.catchUpTrigger) { this.catchUpTrigger = false; void this.requestGit(); }
+    };
     try {
       this.live = this.deps.createLiveSource(
         claudeRoot, session,
@@ -237,12 +262,24 @@ export class MonitorController {
         this.pollMs,
         (e) => this.onLiveError(gen, e),
       );
-      this.live.start();
-      this.live.pollNow().then(
-        () => { if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
-        (e: unknown) => this.onLiveError(gen, e),
-      );
+      const live = this.live;
+      const catchUp = (): Promise<void> => {
+        if (gen !== this.gen) return Promise.resolve();
+        this.queuedKey = undefined;
+        try { live.start(); } catch (e) { this.catchingUp = false; this.onLiveError(gen, e); return Promise.resolve(); }
+        return live.pollNow().then(
+          () => { endCatchUp(); if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
+          (e: unknown) => { endCatchUp(); this.onLiveError(gen, e); },
+        );
+      };
+      if (this.catchUpQueue) {
+        this.queuedKey = session.sessionId;
+        this.catchUpQueue.add(session.sessionId, catchUp, endCatchUp);
+      } else {
+        void catchUp();
+      }
     } catch (e) {
+      this.catchingUp = false;
       this.onLiveError(gen, e);
     }
     void this.requestGit();
@@ -284,8 +321,8 @@ export class MonitorController {
   refresh(): void {
     if (this.mode === 'live' && this.live) {
       const gen = this.gen;
-      this.live.pollNow().catch((e: unknown) => this.onLiveError(gen, e));
-      void this.requestGit();
+      if (this.queuedKey === undefined) this.live.pollNow().catch((e: unknown) => this.onLiveError(gen, e));
+      void this.requestGit(true);
     }
     this.scheduleEmit();
   }
@@ -417,6 +454,8 @@ export class MonitorController {
   /** Stops every source/timer and resets all per-source state. Live and Mock data never mix. */
   private teardown(): void {
     this.gen++;
+    if (this.session) this.catchUpQueue?.cancel(this.session.sessionId);
+    this.queuedKey = undefined;
     this.replay?.dispose();
     this.replay = undefined;
     this.scenario = undefined;
@@ -430,6 +469,7 @@ export class MonitorController {
     this.gitCwd = undefined;
     this.gitInFlight = false;
     this.gitPending = false;
+    this.gitFresh = false;
     if (this.gitTimer !== undefined) this.deps.timers.clearTimeout(this.gitTimer);
     this.gitTimer = undefined;
     this.gitTriggers = { claims: 0, gitShells: 0 };
@@ -464,6 +504,7 @@ export class MonitorController {
 
   private onLiveOps(gen: number, ops: SourceOp[]): void {
     if (gen !== this.gen || this.mode !== 'live') return;
+    if (this.catchingUp && this.session) this.catchUpQueue?.touch(this.session.sessionId);
     for (const op of ops) applyOp(this.state, op);
     this.snapCache = undefined;
     this.loaded = true;
@@ -471,13 +512,11 @@ export class MonitorController {
     // Git refresh triggers: a new commit claim, or a newly finished shell command that ran git.
     const snap = this.snap();
     const claims = snap.claims.length;
-    let gitShells = 0;
-    for (const a of snap.activities) {
-      if (a.category === 'shell' && a.state && a.state !== 'pending' && GIT_CMD_RE.test(a.summary)) gitShells++;
-    }
+    const gitShells = finishedShellCount(this.state, GIT_CMD_RE); // snap() carries no activity rows
     const trigger = claims > this.gitTriggers.claims || gitShells > this.gitTriggers.gitShells;
     this.gitTriggers = { claims, gitShells };
-    if (trigger) void this.requestGit();
+    if (trigger && this.catchingUp) this.catchUpTrigger = true;
+    else if (trigger) void this.requestGit(true);
     else if (this.hasUnplacedCwd(snap)) this.scheduleCwdGit();
     this.scheduleEmit();
   }
@@ -490,20 +529,23 @@ export class MonitorController {
   }
 
   /** Collects Git for the live session. Never overlapping: a request during a run queues one re-run. */
-  private async requestGit(): Promise<void> {
+  private async requestGit(fresh = false): Promise<void> {
     if (this.mode !== 'live' || this.disposed) return; // Mock Mode never queries Git.
+    if (fresh) this.gitFresh = true;
     if (this.gitInFlight) { this.gitPending = true; return; }
     if (this.gitTimer !== undefined) this.deps.timers.clearTimeout(this.gitTimer);
     this.gitTimer = undefined;
     const gen = this.gen;
     const cwd = this.gitCwd;
+    const wantFresh = this.gitFresh;
+    this.gitFresh = false;
     let g: GitSnapshot;
     if (!cwd) {
       g = unavailableGit('no-repo', this.commitLimit, 'Session has no working directory and no workspace folder is open.');
     } else {
       this.gitInFlight = true;
       try {
-        g = await this.deps.collectGit(cwd, this.commitLimit);
+        g = await this.deps.collectGit(cwd, this.commitLimit, wantFresh);
       } catch {
         g = unavailableGit('error', this.commitLimit, 'git query failed');
       }
@@ -558,7 +600,7 @@ export class MonitorController {
     const gen = this.gen;
     this.cwdGitTimer = this.deps.timers.setTimeout(() => {
       this.cwdGitTimer = undefined;
-      if (gen === this.gen) void this.requestGit();
+      if (gen === this.gen) void this.requestGit(true);
     }, CWD_GIT_DEBOUNCE_MS);
   }
 

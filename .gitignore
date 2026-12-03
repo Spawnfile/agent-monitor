@@ -8,3 +8,7 @@ preview/
 
 # internal planning doc, kept local only
 AGENT-MONITOR-SPEC.md
+
+# benchmark output and local session paths
+.bench/
+scripts/bench/sessions.local.json

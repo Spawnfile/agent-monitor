@@ -129,4 +129,58 @@ describe('LiveSource', () => {
     await new Promise(r => setTimeout(r, 250));
     expect(ops.length).toBe(n);
   });
+  describe('block-wise backlog delivery', () => {
+    const BLOCK = 1024 * 1024;
+    const bigLine = (tag: string, size: number) => JSON.stringify(userPrompt(tag + 'x'.repeat(size))) + '\n';
+    const backlog = () => bigLine('a', 700_000) + bigLine('b', 700_000) + bigLine('c', 700_000) + bigLine('é', 500_000);
+
+    it('splits a multi-block backlog into several onOps calls whose concatenation is the whole file', async () => {
+      const text = backlog();
+      fs.writeFileSync(session.file, text);
+      const calls: SourceOp[][] = [];
+      src = new LiveSource(tmp, session, o => { calls.push(o); ops.push(...o); }, 60_000);
+      await src.pollNow();
+      expect(calls.length).toBeGreaterThan(1);
+      for (const c of calls) {
+        const bytes = c.reduce((n, o) => n + (o.kind === 'chunk' ? Buffer.byteLength(o.chunk) : 0), 0);
+        expect(bytes).toBeLessThanOrEqual(BLOCK + 3);
+      }
+      expect(chunks()).toBe(text);
+      const st = createState();
+      for (const o of ops) applyOp(st, o);
+      expect(snapshot(st).activities).toHaveLength(4);
+    });
+
+    it('carries a partial line across a block edge', async () => {
+      const first = bigLine('a', BLOCK - 100); // ends just before the first block edge
+      const second = bigLine('b', 300);
+      const third = bigLine('c', BLOCK);
+      fs.writeFileSync(session.file, first + second.slice(0, 50));
+      const s = make();
+      await s.pollNow();
+      fs.appendFileSync(session.file, second.slice(50) + third);
+      await s.pollNow();
+      expect(chunks()).toBe(first + second + third);
+      const st = createState();
+      for (const o of ops) applyOp(st, o);
+      expect(snapshot(st).activities).toHaveLength(3);
+    });
+
+    it('a truncation after a big backlog resets and re-reads block by block', async () => {
+      fs.writeFileSync(session.file, backlog());
+      const calls: SourceOp[][] = [];
+      src = new LiveSource(tmp, session, o => { calls.push(o); ops.push(...o); }, 60_000);
+      await src.pollNow();
+      const before = calls.length;
+      const small = bigLine('z', 700_000) + bigLine('y', 700_000);
+      fs.writeFileSync(session.file, small);
+      await src.pollNow();
+      const after = calls.slice(before);
+      expect(after.length).toBeGreaterThan(1);
+      expect(after[0]![0]!.kind).toBe('reset');
+      expect(after.flat().filter(o => o.kind === 'reset')).toHaveLength(1);
+      const tail = after.flat().filter(o => o.kind === 'chunk').map(o => (o.kind === 'chunk' ? o.chunk : '')).join('');
+      expect(tail).toBe(small);
+    });
+  });
 });

@@ -208,3 +208,40 @@ describe('performance: 20k activities', () => {
     expect(det!.result!.stdout!.length).toBeGreaterThanOrEqual(8 * 1024 - 1);
   }, 120_000);
 });
+
+describe('git refresh trigger from finished git shell commands', () => {
+  const shellOps = (cmd: string): SourceOp[] => {
+    const tl = new Timeline(`trig-${cmd}`);
+    const root = new Transcript(tl, { sessionId: SESSION.sessionId, agentId: null, cwd: '/work/repo', gitBranch: 'main' });
+    root.prompt(0, 'go');
+    root.shell(10, 11, cmd, { stdout: 'ok' });
+    return tl.build().flatMap((e) => e.ops);
+  };
+
+  it('a finished `git commit` Bash call refreshes git; a non-git command does not', async () => {
+    const h = liveHarness();
+    h.c.openLive(SESSION, '/root', ['/work/repo']);
+    h.sources[0]!.push([]); // first batch ends catch-up
+    await flush();
+    const base = h.gitCalls.length;
+    h.sources[0]!.push(shellOps('echo hello'));
+    await flush();
+    expect(h.gitCalls.length).toBe(base);
+    h.sources[0]!.push(shellOps('git commit -m x'));
+    await flush();
+    expect(h.gitCalls.length).toBe(base + 1);
+  });
+
+  it('manual refresh and git-command triggers ask the collector for fresh data; the initial open does not', async () => {
+    const h = liveHarness();
+    h.c.openLive(SESSION, '/root', ['/work/repo']);
+    await flush();
+    expect(h.gitFresh[0]).toBeFalsy();
+    h.c.refresh();
+    await flush();
+    expect(h.gitFresh.at(-1)).toBe(true);
+    h.sources[0]!.push(shellOps('git status'));
+    await flush();
+    expect(h.gitFresh.at(-1)).toBe(true);
+  });
+});

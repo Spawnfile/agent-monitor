@@ -210,11 +210,15 @@ export class LiveSource {
         this.tails.set(f, t);
       }
       if (st.size <= t.offset) continue;
-      const parts = await this.readNew(f, t, st.size);
+      const file: FileRef = { sessionId: this.session.sessionId, agentId: t.agentId };
+      // Deliver block by block so a large backlog is never held whole; pending ops (reset) go out with the first block.
+      await this.readNew(f, t, st.size, async (chunk, offset) => {
+        ops.push({ kind: 'chunk', file, chunk, offset });
+        const batch = ops.splice(0);
+        if (!this.disposed) this.onOps(batch);
+        await new Promise<void>(resolve => setImmediate(resolve));
+      });
       if (this.disposed) return;
-      for (const p of parts) {
-        ops.push({ kind: 'chunk', file: { sessionId: this.session.sessionId, agentId: t.agentId }, chunk: p.chunk, offset: p.offset });
-      }
     }
 
     for (const [f, agentId] of metas) {
@@ -235,10 +239,9 @@ export class LiveSource {
     if (ops.length && !this.disposed) this.onOps(ops);
   }
 
-  /** Reads [t.offset, end) and advances the offset; UTF-8 sequences split across reads are held by the decoder. */
-  private async readNew(file: string, t: Tail, end: number): Promise<{ chunk: string; offset: number }[]> {
+  /** Reads [t.offset, end) and advances the offset; UTF-8 sequences split across reads are held by the decoder. Each decoded block goes to `emit` (awaited) before the next read. */
+  private async readNew(file: string, t: Tail, end: number, emit: (chunk: string, offset: number) => Promise<void>): Promise<void> {
     const fh = await fs.promises.open(file, 'r');
-    const parts: { chunk: string; offset: number }[] = [];
     try {
       const buf = Buffer.alloc(Math.min(READ_BLOCK, end - t.offset));
       while (t.offset < end) {
@@ -248,13 +251,14 @@ export class LiveSource {
         t.offset += bytesRead;
         const text = t.decoder.write(buf.subarray(0, bytesRead));
         if (text) {
-          parts.push({ chunk: text, offset: t.textOffset });
+          const offset = t.textOffset;
           t.textOffset += Buffer.byteLength(text);
+          await emit(text, offset);
+          if (this.disposed) break;
         }
       }
     } finally {
       await fh.close();
     }
-    return parts;
   }
 }

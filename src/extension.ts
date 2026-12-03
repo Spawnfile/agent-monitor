@@ -10,7 +10,7 @@ import { LogAccessError, claudeRoot, listPickerSessions, workspaceMatchRoots, ty
 import { groupSessions, sessionDescription, sessionLabel } from './monitor/sessionList';
 import { AutoTrack, parseStoredTracked } from './monitor/autoTrack';
 import { mergeViewPrefs } from './monitor/prefs';
-import { collectGit, commitDetail, listWorktreePaths } from './git/collector';
+import { collectGitShared, commitDetail, listWorktreePaths } from './git/collector';
 import { SEVERAL_SESSIONS, scenarios } from './mock/scenarios';
 import type { SessionInfo, ViewPrefs } from './shared/types';
 
@@ -37,7 +37,7 @@ const viewPrefs = (): ViewPrefs => mergeViewPrefs(vscode.workspace.getConfigurat
 
 const realDeps: ControllerDeps = {
   createLiveSource: (root, session, onOps, pollMs, onError) => new LiveSource(root, session, onOps, pollMs, onError),
-  collectGit: (cwd, limit) => collectGit(cwd, limit),
+  collectGit: (cwd, limit, fresh) => collectGitShared(cwd, limit, {}, fresh),
   commitDetail: (repoRoot, sha) => commitDetail(repoRoot, sha),
   timers: {
     now: () => Date.now(),

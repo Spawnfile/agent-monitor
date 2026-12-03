@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import type { GitSnapshot } from '../monitor/contracts';
+import { normalizeKey } from '../shared/paths';
 
 export interface GitOptions {
   /** git executable; default 'git' (resolved via PATH, git.exe on Windows). Injectable for tests. */
@@ -131,7 +132,51 @@ export function parseLog(out: string): Commit[] {
   return commits;
 }
 
-export async function collectGit(cwd: string, limit: number, opts: GitOptions = {}): Promise<GitSnapshot> {
+/** Longest a shared collection is reused. Kept below the default refresh interval (5 s) so data is never staler than a poll. */
+export const GIT_SHARE_TTL_MS = 2500;
+
+interface Shared { at: number; promise: Promise<GitSnapshot>; done: boolean }
+const shared = new Map<string, Shared>();
+
+function evictExpired(t: number): void {
+  for (const [k, v] of shared) if (v.done && t - v.at >= GIT_SHARE_TTL_MS) shared.delete(k);
+}
+
+/** Number of retained shared collections (tests). */
+export function gitShareSize(): number { return shared.size; }
+
+/**
+ * Sessions in the same repository share one collection: concurrent callers join the in-flight promise and a
+ * successful result is reused for GIT_SHARE_TTL_MS. The key is the repository root git reports for the cwd (compared
+ * case-insensitively on Windows via normalizeKey), so cwds in subfolders of one work tree coincide. `fresh` skips both
+ * the cache and any in-flight run (a commit was just seen) and replaces the entry. Each caller still pays its own
+ * `rev-parse --show-toplevel` to learn the root.
+ */
+export function collectGitShared(cwd: string, limit: number, opts: GitOptions = {}, fresh = false, now: () => number = Date.now): Promise<GitSnapshot> {
+  return collectGit(cwd, limit, opts, (root, collect) => {
+    const key = `${opts.gitPath ?? 'git'}\0${normalizeKey(root)}\0${limit}`;
+    const hit = shared.get(key);
+    if (!fresh && hit && (!hit.done || now() - hit.at < GIT_SHARE_TTL_MS)) return hit.promise;
+    evictExpired(now());
+    const entry: Shared = { at: now(), done: false, promise: collect() };
+    shared.set(key, entry);
+    void entry.promise.then(
+      (g) => { entry.done = true; entry.at = now(); if (g.state !== 'ok' && shared.get(key) === entry) shared.delete(key); },
+      () => { if (shared.get(key) === entry) shared.delete(key); },
+    );
+    return entry.promise;
+  });
+}
+
+/** Drops every shared collection (tests). */
+export function resetGitShare(): void { shared.clear(); }
+
+export async function collectGit(
+  cwd: string,
+  limit: number,
+  opts: GitOptions = {},
+  share?: (repoRoot: string, collect: () => Promise<GitSnapshot>) => Promise<GitSnapshot>,
+): Promise<GitSnapshot> {
   const lim = Number.isFinite(limit) ? Math.min(MAX_LIMIT, Math.max(1, Math.floor(limit))) : 100;
   try {
     // A missing cwd makes spawn fail with ENOENT too; separate it from "git missing".
@@ -149,28 +194,31 @@ export async function collectGit(cwd: string, limit: number, opts: GitOptions = 
     const repoRoot = top.stdout.trim();
     if (!repoRoot) return empty('no-repo', lim, 'no work tree (bare repository?)');
 
-    const wl = await run(cwd, ['worktree', 'list', '--porcelain'], opts);
-    if (!wl.ok) return { ...empty('error', lim, failureMessage('git worktree list', wl)), repoRoot };
-    const worktrees = parseWorktreePorcelain(wl.stdout);
+    const rest = async (): Promise<GitSnapshot> => {
+      const wl = await run(cwd, ['worktree', 'list', '--porcelain'], opts);
+      if (!wl.ok) return { ...empty('error', lim, failureMessage('git worktree list', wl)), repoRoot };
+      const worktrees = parseWorktreePorcelain(wl.stdout);
 
-    const tips: string[] = [];
-    for (const w of worktrees) if (w.head && SHA_RE.test(w.head) && !tips.includes(w.head)) tips.push(w.head);
-    const headOk = await run(cwd, ['rev-parse', '--verify', '-q', 'HEAD'], opts);
-    if (headOk.ok) tips.push('HEAD'); // unborn HEAD would make git log fail
+      const tips: string[] = [];
+      for (const w of worktrees) if (w.head && SHA_RE.test(w.head) && !tips.includes(w.head)) tips.push(w.head);
+      const headOk = await run(cwd, ['rev-parse', '--verify', '-q', 'HEAD'], opts);
+      if (headOk.ok) tips.push('HEAD'); // unborn HEAD would make git log fail
 
-    const logArgs = [
-      'log', '--no-color', '--no-show-signature', '--topo-order',
-      '--format=%H%x1f%P%x1f%at%x1f%s%x1f%D%x1e',
-      '-n', String(lim + 1),
-      '--branches', ...tips, '--',
-    ];
-    const log = await run(cwd, logArgs, opts);
-    if (!log.ok) return { ...empty('error', lim, failureMessage('git log', log)), repoRoot, worktrees };
-    let commits = parseLog(log.stdout);
-    const truncated = commits.length > lim || !!log.capped;
-    if (commits.length > lim) commits = commits.slice(0, lim);
+      const logArgs = [
+        'log', '--no-color', '--no-show-signature', '--topo-order',
+        '--format=%H%x1f%P%x1f%at%x1f%s%x1f%D%x1e',
+        '-n', String(lim + 1),
+        '--branches', ...tips, '--',
+      ];
+      const log = await run(cwd, logArgs, opts);
+      if (!log.ok) return { ...empty('error', lim, failureMessage('git log', log)), repoRoot, worktrees };
+      let commits = parseLog(log.stdout);
+      const truncated = commits.length > lim || !!log.capped;
+      if (commits.length > lim) commits = commits.slice(0, lim);
 
-    return { state: 'ok', repoRoot, worktrees, commits, limit: lim, truncated };
+      return { state: 'ok', repoRoot, worktrees, commits, limit: lim, truncated };
+    };
+    return await (share ? share(repoRoot, rest) : rest());
   } catch (e) {
     if (e instanceof GitMissingError) return empty('git-missing', lim, 'git executable not found on PATH');
     return empty('error', lim, 'git query failed');
