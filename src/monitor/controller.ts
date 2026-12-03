@@ -4,7 +4,7 @@
 import type { CatchUpQueue } from './catchUpQueue';
 import { DEFAULT_VIEW_PREFS, type ActivityView, type GitView, type ReplayView, type SessionInfo, type ToolResultView, type ViewModel, type WorktreeScope } from '../shared/types';
 import type { FileRef, GitSnapshot, SessionSnapshot, SourceOp } from './contracts';
-import { activityDelta, applyOp, createState, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
+import { activityDelta, applyOp, createState, finishedShellCount, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
 import { committedWorktrees, correlate, isUnlistedClaudeWorktree } from './correlate';
 import { Replay, type ReplayClock, type ReplaySpeed } from '../mock/replay';
 import { getScenario, scenarios, type MockScenario } from '../mock/scenarios';
@@ -43,7 +43,8 @@ export interface ControllerDeps {
     pollMs: number,
     onError: (e: unknown) => void,
   ): LiveHandle;
-  collectGit(cwd: string, limit: number): Promise<GitSnapshot>;
+  /** `fresh`: bypass any shared/cached collection (a commit or new worktree was just seen). */
+  collectGit(cwd: string, limit: number, fresh?: boolean): Promise<GitSnapshot>;
   commitDetail(repoRoot: string, sha: string): Promise<string>;
   timers: Timers;
   /** Wall clock for ViewModel.updatedAt in Live mode. */
@@ -132,6 +133,8 @@ export class MonitorController {
   private gitCwd: string | undefined;
   private gitInFlight = false;
   private gitPending = false;
+  /** Next collection must bypass the shared cache (set by triggers, consumed by the run). */
+  private gitFresh = false;
   private gitTimer: unknown;
   private gitTriggers = { claims: 0, gitShells: 0 };
   private gitVersion = 0;
@@ -466,6 +469,7 @@ export class MonitorController {
     this.gitCwd = undefined;
     this.gitInFlight = false;
     this.gitPending = false;
+    this.gitFresh = false;
     if (this.gitTimer !== undefined) this.deps.timers.clearTimeout(this.gitTimer);
     this.gitTimer = undefined;
     this.gitTriggers = { claims: 0, gitShells: 0 };
@@ -508,14 +512,11 @@ export class MonitorController {
     // Git refresh triggers: a new commit claim, or a newly finished shell command that ran git.
     const snap = this.snap();
     const claims = snap.claims.length;
-    let gitShells = 0;
-    for (const a of snap.activities) {
-      if (a.category === 'shell' && a.state && a.state !== 'pending' && GIT_CMD_RE.test(a.summary)) gitShells++;
-    }
+    const gitShells = finishedShellCount(this.state, GIT_CMD_RE); // snap() carries no activity rows
     const trigger = claims > this.gitTriggers.claims || gitShells > this.gitTriggers.gitShells;
     this.gitTriggers = { claims, gitShells };
     if (trigger && this.catchingUp) this.catchUpTrigger = true;
-    else if (trigger) void this.requestGit();
+    else if (trigger) void this.requestGit(true);
     else if (this.hasUnplacedCwd(snap)) this.scheduleCwdGit();
     this.scheduleEmit();
   }
@@ -528,20 +529,23 @@ export class MonitorController {
   }
 
   /** Collects Git for the live session. Never overlapping: a request during a run queues one re-run. */
-  private async requestGit(): Promise<void> {
+  private async requestGit(fresh = false): Promise<void> {
     if (this.mode !== 'live' || this.disposed) return; // Mock Mode never queries Git.
+    if (fresh) this.gitFresh = true;
     if (this.gitInFlight) { this.gitPending = true; return; }
     if (this.gitTimer !== undefined) this.deps.timers.clearTimeout(this.gitTimer);
     this.gitTimer = undefined;
     const gen = this.gen;
     const cwd = this.gitCwd;
+    const wantFresh = this.gitFresh;
+    this.gitFresh = false;
     let g: GitSnapshot;
     if (!cwd) {
       g = unavailableGit('no-repo', this.commitLimit, 'Session has no working directory and no workspace folder is open.');
     } else {
       this.gitInFlight = true;
       try {
-        g = await this.deps.collectGit(cwd, this.commitLimit);
+        g = await this.deps.collectGit(cwd, this.commitLimit, wantFresh);
       } catch {
         g = unavailableGit('error', this.commitLimit, 'git query failed');
       }
@@ -596,7 +600,7 @@ export class MonitorController {
     const gen = this.gen;
     this.cwdGitTimer = this.deps.timers.setTimeout(() => {
       this.cwdGitTimer = undefined;
-      if (gen === this.gen) void this.requestGit();
+      if (gen === this.gen) void this.requestGit(true);
     }, CWD_GIT_DEBOUNCE_MS);
   }
 

@@ -681,6 +681,16 @@ export function activityDelta(s: SessionState, sinceMark: number): { rows: Activ
   return { rows: changed.map(lightCopy), mark: s.changes, total: s.activities.length, epoch: s.epoch };
 }
 
+/** Number of finished (non-pending) shell activities whose summary matches `re`; reads state directly, no row copies. */
+export function finishedShellCount(s: SessionState, re: RegExp): number {
+  let n = 0;
+  for (const a of s.activities) {
+    const v = a.view;
+    if (v.category === 'shell' && v.state && v.state !== 'pending' && re.test(v.summary)) n++;
+  }
+  return n;
+}
+
 /** Newest row per agent key by (ts, seq). A tool call wins over any message of the same agent. */
 export function latestByAgent(s: SessionState): Map<string, ActivityView> {
   const best = new Map<string, ActivityInternal>();

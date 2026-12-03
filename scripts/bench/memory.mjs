@@ -127,7 +127,7 @@ async function child(name) {
   const home = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || process.env.USERPROFILE, '.claude');
   const deps = {
     createLiveSource: (r, s, onOps, pollMs, onError) => new core.LiveSource(r, s, onOps, pollMs, onError),
-    collectGit: (cwd, limit) => core.collectGit(cwd, limit),
+    collectGit: (cwd, limit, fresh) => core.collectGitShared(cwd, limit, {}, fresh),
     commitDetail: async () => '',
     timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) },
     wallNow: () => Date.now(),

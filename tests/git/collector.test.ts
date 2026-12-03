@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { collectGit, commitDetail, listWorktreePaths, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
+import { collectGit, collectGitShared, resetGitShare, GIT_SHARE_TTL_MS, commitDetail, listWorktreePaths, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
 import { samePath } from '../../src/shared/paths';
 
 // All mutating git commands below run ONLY inside a fresh mkdtemp directory.
@@ -211,5 +211,30 @@ describe('parsers', () => {
       { sha: a, parents: [b], subject: 'subj, with comma', authorTs: 1700000000, refs: ['main', 'tag: v1', 'feat'] },
       { sha: b, parents: [], subject: 'root', authorTs: 1600000000, refs: [] },
     ]);
+  });
+});
+
+describe('collectGitShared', () => {
+  it('shares one collection per repo root (subfolders included) within the TTL; fresh and TTL expiry refresh', async () => {
+    resetGitShare();
+    const r = join(base, 'share-repo');
+    mkdirSync(join(r, 'sub'), { recursive: true });
+    git(r, 'init', '-q', '-b', 'main');
+    commit(r, 'a.txt', 's1');
+    let t = 1000;
+    const now = () => t;
+    const [a, b] = await Promise.all([collectGitShared(r, 50, {}, false, now), collectGitShared(join(r, 'sub'), 50, {}, false, now)]);
+    expect(a.commits).toHaveLength(1);
+    expect(b.commits).toBe(a.commits); // the very same collection
+    commit(r, 'b.txt', 's2');
+    t += GIT_SHARE_TTL_MS - 1;
+    expect((await collectGitShared(r, 50, {}, false, now)).commits).toHaveLength(1); // cached
+    expect((await collectGitShared(r, 50, {}, true, now)).commits).toHaveLength(2); // fresh bypasses
+    commit(r, 'c.txt', 's3');
+    expect((await collectGitShared(r, 50, {}, false, now)).commits).toHaveLength(2); // fresh result was cached
+    t += GIT_SHARE_TTL_MS;
+    expect((await collectGitShared(r, 50, {}, false, now)).commits).toHaveLength(3); // expired
+    expect((await collectGitShared(r, 10, {}, false, now)).limit).toBe(10); // limit is part of the key
+    resetGitShare();
   });
 });
