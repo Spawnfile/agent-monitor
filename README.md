@@ -21,7 +21,8 @@
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=AlperEkmekci.claude-agent-lens">📦 Install</a> •
   <a href="https://github.com/Spawnfile/claude-agent-lens/blob/main/INSTALL.md">📖 Install guide</a> •
-  <a href="https://github.com/Spawnfile/claude-agent-lens/issues">🐞 Report an issue</a>
+  <a href="https://github.com/Spawnfile/claude-agent-lens/issues">🐞 Report an issue</a> •
+  <a href="https://github.com/Spawnfile/claude-agent-lens/blob/main/CONTRIBUTING.md">🤝 Contribute</a>
 </p>
 
 <p align="center">
