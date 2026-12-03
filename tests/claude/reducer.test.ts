@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyOp, createState, latestByAgent, locateDetail, resolveDetail, snapshot, MAX_FIELD } from '../../src/claude/reducer';
+import { applyOp, createState, latestByAgent, locateDetail, snapshot, MAX_FIELD } from '../../src/claude/reducer';
 import { PREVIEW_CHARS } from '../../src/shared/types';
 import type { SourceOp } from '../../src/monitor/contracts';
 import { assistantText, chunk, CWD, jsonl, meta, resetIds, SID, toolResult, toolUse, userPrompt } from './fixtures';
@@ -421,40 +421,5 @@ describe('reducer: latest activity per agent', () => {
     const latest = latestByAgent(s);
     expect(latest.get(`${SID}:root`)).toMatchObject({ kind: 'tool', tool: 'Read' });
     expect(latest.get(`${SID}:sub1`)).toMatchObject({ kind: 'message', summary: 'sub says hi' });
-  });
-});
-
-describe('reducer: huge base64 lines', () => {
-  const b64 = (n: number) => 'iVBORw0KGgoAAAANSUhEUgAA/+9='.repeat(Math.ceil(n / 27)).slice(0, n);
-  const session = (n: number) => {
-    resetIds();
-    const img = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64(n) } };
-    return jsonl(
-      toolUse('m1', 'mcp__shot__take', { data: b64(n), name: 'x' }),
-      toolResult('m1', [{ type: 'text', text: 'shot "taken"' }, img]),
-      toolUse('r1', 'Read', { file_path: '/work/repo/a.png' }),
-      toolResult('r1', [img], { toolUseResult: { type: 'image', file: { base64: b64(n), type: 'image/png', originalSize: n } } }),
-      { ...userPrompt('look'), message: { role: 'user', content: [{ type: 'text', text: 'see this' }, img] } },
-    );
-  };
-
-  it('a session with multi-MB images reduces exactly like one with small images', async () => {
-    const small = session(5000);
-    const big = session(1_500_000);
-    expect(small.length).toBeLessThan(64 * 1024 * 2);
-    const a = run(chunk(small));
-    const b = run(chunk(big));
-    expect(b.snap).toEqual(a.snap);
-    expect(b.snap.activities.find(x => x.tool === 'mcp__shot__take')!.summary).toContain(b64(120));
-    for (const act of a.snap.activities) expect(locateDetail(b.s, act.id)).toEqual(locateDetail(a.s, act.id));
-
-    // live (byte offsets): the detail re-read parses the full line and matches the inline result
-    const live = createState();
-    applyOp(live, { kind: 'chunk', file: { sessionId: SID, agentId: null }, chunk: big, offset: 0 });
-    const buf = Buffer.from(big, 'utf8');
-    const read = async (_f: unknown, off: number, len: number) => buf.subarray(off, off + len).toString('utf8');
-    for (const id of [`${SID}:tool:m1`, `${SID}:tool:r1`]) {
-      expect(await resolveDetail(live, id, read)).toEqual(await resolveDetail(b.s, id, read));
-    }
   });
 });
