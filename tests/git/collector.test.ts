@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { collectGit, commitDetail, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
+import { collectGit, commitDetail, listWorktreePaths, parseLog, parseWorktreePorcelain } from '../../src/git/collector';
 import { samePath } from '../../src/shared/paths';
 
 // All mutating git commands below run ONLY inside a fresh mkdtemp directory.
@@ -153,6 +153,18 @@ describe('collectGit', () => {
     const before = git(repo, 'status', '--porcelain');
     await collectGit(repo, 100);
     expect(git(repo, 'status', '--porcelain')).toBe(before);
+  });
+});
+
+describe('listWorktreePaths', () => {
+  it('lists every worktree of the repo from any of its worktrees; [] outside a repo or for a missing folder', async () => {
+    for (const from of [repo, wt1]) {
+      const paths = await listWorktreePaths(from);
+      expect(paths).toHaveLength(3);
+      expect(samePath(paths[0]!, repo) && samePath(paths[1]!, wt1) && samePath(paths[2]!, wt2)).toBe(true);
+    }
+    expect(await listWorktreePaths(base)).toEqual([]);
+    expect(await listWorktreePaths(join(base, 'missing'))).toEqual([]);
   });
 });
 

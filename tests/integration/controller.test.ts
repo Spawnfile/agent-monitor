@@ -158,13 +158,33 @@ describe('replay determinism → ViewModel', () => {
     for (const s of ['feat: add mock parser', 'fix: mock parser lint warnings']) {
       expect(subj(s).attributions).toEqual([expect.objectContaining({ agentKey: `${P}mock-agent-0a`, confidence: 'verified' })]);
     }
+    expect(subj('docs: draft getting-started section').attributions).toEqual([
+      expect.objectContaining({ agentKey: `${P}mock-agent-0d`, confidence: 'verified', activityId: expect.stringContaining(':tool:') }),
+    ]);
     expect(subj('docs: add mock user guide').attributions).toEqual([]); // observed, never claimed → unknown
     const pending = vm.activities.filter((a) => a.state === 'pending');
     expect(pending.map((a) => [a.agentKey, a.category, a.summary])).toEqual([[`${P}mock-agent-0a`, 'shell', 'npm run watch']]);
-    expect(vm.git.worktrees.map((w) => w.path)).toEqual(['/mock/repo', '/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
+    // Default scope 'committed': main has no claimed commits.
+    expect(vm.git.worktrees.map((w) => w.path)).toEqual(['/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
     expect(vm.replay).toMatchObject({ scenario: 'parallel-worktrees', playing: false, t: vm.replay!.end });
     expect(vm.session).toMatchObject({ sessionId: 'mock:parallel-worktrees', title: 'Mock: Parallel agents + worktrees' });
     expect(vm.project).toBe('repo');
+  });
+
+  it('worktree scope option: active adds worktrees agents worked in, all lists every worktree; changes apply live', () => {
+    const { c, last } = mockController({ worktreeScope: 'active' });
+    c.openMock('parallel-worktrees', { clock: new FakeClock() });
+    c.replayHandle!.jumpToEnd();
+    expect(last().git.worktrees.map((w) => w.path)).toEqual(['/mock/repo', '/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
+    c.setOptions({ worktreeScope: 'committed' });
+    expect(last().git.worktrees.map((w) => w.path)).toEqual(['/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
+    expect(last().git.commits.length).toBeGreaterThan(1); // the graph keeps every loaded commit
+    c.setOptions({ worktreeScope: 'all' });
+    expect(last().git.worktrees.map((w) => w.path)).toEqual(['/mock/repo', '/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
+    const data = c.paneData();
+    expect([...data.worktreeCommits.keys()].sort()).toEqual(['/mock/repo-wt/feat-a', '/mock/repo-wt/feat-b']);
+    expect(data.worktreeCommits.get('/mock/repo-wt/feat-a')).toHaveLength(2);
+    expect(data.worktreeCommits.get('/mock/repo-wt/feat-b')).toHaveLength(1);
   });
 
   it('empty scenario maps to the empty state with an explanation and no-repo git', () => {

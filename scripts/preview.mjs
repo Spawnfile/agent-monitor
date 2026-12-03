@@ -1,5 +1,8 @@
 // DEV ONLY: builds a static browser preview of the webview fed with MOCK ViewModels.
 //   node scripts/preview.mjs            → preview/index.html?scenario=<id>&theme=dark|light
+//   Board of tracked sessions:            index.html?board=3[&focus=mock:ingest]
+//   README shots:                         &readme=1 → same data shown as a live session (no mock banner, badge or replay bar)
+//   View prefs:                           &hide=agents,commits (sections)  &show=model,paths (details)  &nofield=timestamps
 //   node scripts/preview.mjs --no-build → skip scripts/build.mjs (used by screenshots.mjs after one build)
 // No server: the page is opened from file://. Uses the same webviewHtml() + webview bundle as the extension.
 import * as esbuild from 'esbuild';
@@ -40,7 +43,8 @@ if (existsSync(modelsDir)) {
 // Shim for acquireVsCodeApi: plays the extension host, speaking the real protocol:
 // model (activities: []) → activities reset + row batches → activityDetail / commitDetail / loadMoreCommits on request.
 const shim = `
-import { scenarios, commitDetailText, lighten, stressScenario } from './scripts/sample-model.ts';
+import { scenarios, commitDetailText, lighten, stressScenario, boardPanes as samplePanes, boardScenario, readmePane } from './scripts/sample-model.ts';
+import { DEFAULT_VIEW_PREFS } from './src/shared/types.ts';
 const params = new URLSearchParams(location.search);
 const nonce = document.currentScript && document.currentScript.nonce;
 const BATCH = 500;
@@ -57,7 +61,48 @@ function loadPipeline(name) {
   });
 }
 
-let scn, model, rows, state;
+// readme=1: present the sample data as a live session. Ids keep their shape (pane ids, activity ids, shas);
+// only visible text and the source mode change, so every round-trip still resolves.
+const README = params.get('readme') === '1';
+const boardPanes = () => (README ? samplePanes().map((p) => ({ ...p, ...readmePane[p.id] })) : samplePanes());
+const REWRITE = [
+  [' (mock)', ''], ['Mock Author <mock@example.invalid>', 'Sam Ortiz <sam@example.com>'], ['claude-mock-model', 'claude-opus-4-5'],
+  ['mock00000001', '8b2f61d0e4a7'], ['demo-ingest', 'ingest-api'], ['demo-uploader', 'uploader'], ['demo-config', 'config-service'],
+  ['/work/', '/home/dev/'], ['-work-', '-home-dev-'], ['@demo/', '@ingest/'], ['DEMO-142', 'ING-142'],
+];
+function asLive(msg) {
+  let json = JSON.stringify(msg);
+  for (const [a, b] of REWRITE) json = json.split(a).join(b);
+  const m = JSON.parse(json);
+  if (m.type === 'model' && m.model) { if (m.model.mode === 'mock') m.model.mode = 'live'; delete m.model.replay; }
+  if (m.type === 'board') m.board.panes = m.board.panes.map((p) => ({ ...p, mode: p.mode === 'mock' ? 'live' : p.mode }));
+  return m;
+}
+let scn, model, rows, state, board = null;
+let prefs = structuredClone(DEFAULT_VIEW_PREFS);
+for (const k of (params.get('hide') ?? '').split(',').filter(Boolean)) if (k in prefs.sections) prefs.sections[k] = false;
+for (const k of (params.get('show') ?? '').split(',').filter(Boolean)) if (k in prefs.fields) prefs.fields[k] = true;
+for (const k of (params.get('nofield') ?? '').split(',').filter(Boolean)) if (k in prefs.fields) prefs.fields[k] = false;
+
+// Board preview: every pane is its own source (scenario, model, rows, epoch), keyed by pane id, as the host
+// keeps one controller per tracked session. Single-scenario preview: one source.
+const sources = {};
+function paneSource(id) {
+  if (!sources[id]) {
+    const sc = scenarios.find((s) => s.id === boardScenario[id]) ?? scenarios[0];
+    const m = structuredClone({ ...sc.model, activities: [] });
+    const pane = board.panes.find((p) => p.id === id);
+    if (pane && m.session) m.session = { ...m.session, sessionId: pane.id, title: pane.title };
+    if (pane?.project) m.project = pane.project;
+    sources[id] = { scn: sc, model: m, rows: sc.model.activities, epoch: 1 };
+  }
+  return sources[id];
+}
+let single = null;
+/** Source of a message's session; untagged = the focused one. */
+const focusId = () => (board ? board.focus : single.id);
+const srcOf = (id) => (board ? (id || board.focus ? paneSource(id || board.focus) : null) : single);
+
 export const ready = (async () => {
   const name = params.get('model');
   const t0 = performance.now();
@@ -73,6 +118,11 @@ export const ready = (async () => {
     }
   } else if (params.get('scenario') === 'stress-20k') {
     scn = stressScenario(Number(params.get('n') ?? 20000));
+  } else if (params.get('board')) {
+    const panes = boardPanes().slice(0, Math.max(1, Number(params.get('board')) || 3));
+    const focus = panes.some((p) => p.id === params.get('focus')) ? params.get('focus') : null;
+    board = { panes, focus: panes.length === 1 ? panes[0].id : focus };
+    scn = paneSource(board.focus ?? panes[0].id).scn;
   } else {
     scn = scenarios.find((s) => s.id === params.get('scenario')) ?? scenarios[0];
   }
@@ -80,66 +130,121 @@ export const ready = (async () => {
   window.__amPreview.scenario = scn.id;
   rows = scn.model.activities;
   model = { ...structuredClone({ ...scn.model, activities: [] }) };
+  if (board?.focus) model = paneSource(board.focus).model;
+  if (!board) single = { id: model.session?.sessionId ?? '', scn, model, rows, epoch: 1 };
   const theme = params.get('theme') === 'light' || params.get('theme') === 'dark' ? params.get('theme') : scn.theme;
   document.body.classList.add(theme === 'light' ? 'vscode-light' : 'vscode-dark');
   document.title = 'Claude Agent Lens preview: ' + scn.id + ' (mock data)';
   state = { v: 1, ...scn.ui };
-  // Optional UI presets via query: agent=<agentId|root> tab= pane= commit=<sha prefix> wt=<path> open=1 follow=1
+  // Optional UI presets via query: agent=<agentId|root> tab= commit=<sha prefix> wt=<path> open=1 follow=1
   const qa = params.get('agent');
   if (qa) {
     const a = model.agents.find((x) => (qa === 'root' ? x.agentId === null : x.agentId === qa || x.key === qa));
     if (a) state.selectedAgent = a.key;
   }
   if (params.get('tab')) state.tab = params.get('tab');
-  if (params.get('pane')) state.pane = params.get('pane');
   if (params.get('commit')) state.selectedCommit = model.git.commits.find((c) => c.sha.startsWith(params.get('commit')))?.sha ?? null;
   if (params.get('wt')) state.selectedWorktree = params.get('wt');
   if (params.get('open') === '1') state.detailsOpen = true;
   if (params.get('follow') === '1') state.follow = true;
 })();
 
-const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: msg }));
+const dispatch = (msg) => window.dispatchEvent(new MessageEvent('message', { data: README ? asLive(msg) : msg }));
 const send = (msg, delay = 0) => setTimeout(() => dispatch(msg), delay);
-const EPOCH = 1;
+/** Inspect target per session, as the host stores it; replayed after the session's model. */
+const inspectStore = {};
+let subscribed = [];
+
+/** One session's full stream, in the host's order: model, activities (reset + batches), select, inspect. */
+function stream(id) {
+  const src = srcOf(id);
+  if (!src) return;
+  const session = id;
+  dispatch({ type: 'model', session, model: src.model });
+  dispatch({ type: 'activities', session, epoch: src.epoch, reset: true, rows: src.rows.slice(0, BATCH), total: src.rows.length });
+  for (let i = BATCH; i < src.rows.length; i += BATCH) {
+    dispatch({ type: 'activities', session, epoch: src.epoch, reset: false, rows: src.rows.slice(i, i + BATCH), total: src.rows.length });
+  }
+  dispatch({ type: 'select', session, agentKey: null });
+  if (id in inspectStore) dispatch({ type: 'inspect', session, target: inspectStore[id] });
+}
+
 function sendAll() {
   window.__amPreview.t.post = performance.now();
-  dispatch({ type: 'model', model });
-  dispatch({ type: 'activities', epoch: EPOCH, reset: true, rows: rows.slice(0, BATCH), total: rows.length });
-  for (let i = BATCH; i < rows.length; i += BATCH) {
-    dispatch({ type: 'activities', epoch: EPOCH, reset: false, rows: rows.slice(i, i + BATCH), total: rows.length });
-  }
+  if (board) {
+    dispatch({ type: 'prefs', prefs });
+    dispatch({ type: 'board', board });
+  } else if (params.get('hide') || params.get('show') || params.get('nofield')) dispatch({ type: 'prefs', prefs });
+  const focus = focusId();
+  if (focus !== null) stream(focus);
+  for (const id of subscribed) if (id !== focus) stream(id);
   window.__amPreview.t.posted = performance.now();
 }
-// Test hook: deliver a delta exactly as the host would.
-window.__amPreview.delta = (newRows, reset = false) => dispatch({ type: 'activities', epoch: EPOCH, reset, rows: newRows, total: rows.length + newRows.length });
+// Test hook: deliver a delta to the focused session exactly as the host would.
+window.__amPreview.delta = (newRows, reset = false) => {
+  const src = srcOf('');
+  dispatch({ type: 'activities', session: focusId(), epoch: src.epoch, reset, rows: newRows, total: src.rows.length + newRows.length });
+};
+
+const tracked = (id) => !board || board.panes.some((p) => p.id === id);
 
 window.acquireVsCodeApi = () => ({
   getState: () => state,
   setState: (s) => { state = s; },
   postMessage: (msg) => {
     window.__amPreview.posted.push(msg);
+    const sid = msg.session ?? focusId();
+    const src = srcOf(msg.session);
     if (msg.type === 'ready') setTimeout(sendAll, 0);
-    else if (msg.type === 'refresh') send({ type: 'model', model });
-    else if (msg.type === 'commitDetail') send({ type: 'commitDetail', sha: msg.sha, text: commitDetailText(msg.sha, model) });
+    else if (msg.type === 'refresh') { const f = srcOf(''); if (f) send({ type: 'model', session: focusId(), model: f.model }); }
+    else if (msg.type === 'setPrefs') { prefs = msg.prefs; send({ type: 'prefs', prefs }); }
+    else if (msg.type === 'subscribe') {
+      const added = msg.sessions.filter((id) => !subscribed.includes(id) && id !== focusId() && tracked(id));
+      subscribed = msg.sessions;
+      setTimeout(() => added.forEach(stream), 0);
+    }
+    else if (msg.type === 'inspect') inspectStore[sid] = msg.target;
+    else if (msg.type === 'trackSession') {
+      // Preview: track that pane again, or the first sample pane that is not tracked, as if the user picked it.
+      const all = boardPanes();
+      const next = board && all.find((p) => (!msg.id || p.id === msg.id) && !board.panes.some((x) => x.id === p.id));
+      if (next) { board = { ...board, panes: [...board.panes, next] }; send({ type: 'board', board }); if (subscribed.includes(next.id)) setTimeout(() => stream(next.id), 0); }
+      else console.info('[preview] the host would open its session picker here');
+    }
+    else if (msg.type === 'focusSession' && board) {
+      board = { ...board, focus: msg.id };
+      send({ type: 'board', board });
+      if (msg.id && !subscribed.includes(msg.id)) setTimeout(() => stream(msg.id), 0);
+    } else if (msg.type === 'untrackSession' && board) {
+      const panes = board.panes.filter((p) => p.id !== msg.id);
+      const focus = panes.length === 1 ? panes[0].id : board.focus === msg.id ? null : board.focus;
+      const changed = focus !== board.focus;
+      board = { panes, focus };
+      send({ type: 'board', board });
+      if (changed && focus && !subscribed.includes(focus)) setTimeout(() => stream(focus), 0);
+    }
+    else if (!src) return;
+    else if (msg.type === 'commitDetail') send({ type: 'commitDetail', session: sid, sha: msg.sha, text: commitDetailText(msg.sha, src.model) });
     else if (msg.type === 'activityDetail') {
-      const d = scn.detail && scn.detail(msg.id);
-      send({ type: 'activityDetail', id: msg.id, command: d && d.command, result: d ? d.result : null, error: d ? d.error : 'Output not found for this activity (preview).' }, 30);
+      const d = src.scn.detail && src.scn.detail(msg.id);
+      send({ type: 'activityDetail', session: sid, id: msg.id, command: d && d.command, result: d ? d.result : null, error: d ? d.error : 'Output not found for this activity (preview).' }, 30);
     } else if (msg.type === 'loadMoreCommits') {
       // Preview: append a stub for every parent beyond the horizon, then report the history as complete.
-      const have = new Set(model.git.commits.map((c) => c.sha));
+      const m = src.model;
+      const have = new Set(m.git.commits.map((c) => c.sha));
       const older = [];
-      for (const c of model.git.commits) for (const p of c.parents) if (!have.has(p)) { have.add(p); older.push({ sha: p, parents: [], subject: 'Older commit (loaded on request, preview)', refs: [], worktreeHeads: [], attributions: [] }); }
-      model = { ...model, git: { ...model.git, commits: [...model.git.commits, ...older], truncated: false, limit: model.git.limit + 100 } };
-      send({ type: 'model', model }, 200);
-    } else if (msg.type === 'replay' && model.replay) {
-      const r = model.replay;
+      for (const c of m.git.commits) for (const p of c.parents) if (!have.has(p)) { have.add(p); older.push({ sha: p, parents: [], subject: 'Older commit (loaded on request, preview)', refs: [], worktreeHeads: [], attributions: [] }); }
+      src.model = { ...m, git: { ...m.git, commits: [...m.git.commits, ...older], truncated: false, limit: m.git.limit + 100 } };
+      send({ type: 'model', session: sid, model: src.model }, 200);
+    } else if (msg.type === 'replay' && src.model.replay) {
+      const r = src.model.replay;
       if (msg.action === 'play') r.playing = true;
       if (msg.action === 'pause') r.playing = false;
       if (msg.action === 'step') r.t = Math.min(r.end, r.t + 60000);
       if (msg.action === 'reset') { r.t = 0; r.playing = false; }
       if (msg.action === 'speed') r.speed = Number(msg.value);
       if (msg.action === 'scenario') r.scenario = String(msg.value);
-      send({ type: 'model', model: { ...model } });
+      send({ type: 'model', session: sid, model: { ...src.model } });
     }
   },
 });
@@ -154,6 +259,8 @@ await esbuild.build({
   target: 'es2022',
   outfile: join(out, 'preview.js'),
   logLevel: 'warning',
+  jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"development"' },
   plugins: [{
     name: 'shim',
     setup(b) {
@@ -163,7 +270,7 @@ await esbuild.build({
   }],
 });
 
-cpSync(join(root, 'webview', 'styles.css'), join(out, 'webview.css')); // same file build.mjs copies to dist/webview.css
+cpSync(join(root, 'dist', 'webview.css'), join(out, 'webview.css')); // bundled by build.mjs (styles.css + its @imports)
 cpSync(join(root, 'scripts', 'preview-theme.css'), join(out, 'preview-theme.css'));
 
 // Render the HTML with the real webviewHtml().

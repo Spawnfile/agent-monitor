@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeRoot, isPidAlive, listPickerSessions, listRunning, listSessions, LogAccessError, matchesWorkspace, type HeadCache } from '../../src/claude/discovery';
+import { claudeRoot, isPidAlive, listPickerSessions, listRunning, listSessions, LogAccessError, matchesWorkspace, workspaceMatchRoots, type HeadCache } from '../../src/claude/discovery';
 import { jsonl, userPrompt } from './fixtures';
 
 let tmp: string;
@@ -77,6 +77,22 @@ describe('listSessions', () => {
     fs.mkdirSync(path.join(tmp, 'projects'));
     fs.chmodSync(path.join(tmp, 'projects'), 0o000);
     await expect(listSessions(tmp, ['/ws'])).rejects.toBeInstanceOf(LogAccessError);
+  });
+});
+
+describe('workspaceMatchRoots', () => {
+  it('a session in a sibling linked worktree of the open repo is in this workspace', () => {
+    const roots = workspaceMatchRoots(['/smoke-repo/repo'], [['/smoke-repo/repo', '/smoke-repo/wt-a']]);
+    expect(roots).toEqual(['/smoke-repo/repo', '/smoke-repo/wt-a']);
+    expect(matchesWorkspace('/smoke-repo/wt-a/src', ['/smoke-repo/repo'], '/home/dev')).toBe(false);
+    expect(matchesWorkspace('/smoke-repo/wt-a/src', roots, '/home/dev')).toBe(true);
+    expect(matchesWorkspace('/smoke-repo/other', roots, '/home/dev')).toBe(false);
+  });
+
+  it('Windows: git forward-slash worktree paths, folder with backslashes and other case', () => {
+    const roots = workspaceMatchRoots(['C:\\Work\\Repo'], [['C:/work/repo', 'C:/work/wt-a'], []]);
+    expect(roots).toEqual(['C:\\Work\\Repo', 'C:/work/wt-a']);
+    expect(matchesWorkspace('c:\\WORK\\WT-A\\src', roots, 'C:\\Users\\dev')).toBe(true);
   });
 });
 

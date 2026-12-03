@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import * as v8 from 'node:v8';
 import * as vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { activityDelta, applyOp, createState, detailFromLine, locateDetail, resolveDetail, snapshot } from '../../src/claude/reducer';
+import { activityDelta, applyOp, createState, detailFromLine, locateDetail, MAX_FIELD, resolveDetail, snapshot } from '../../src/claude/reducer';
 import { LineSplitter } from '../../src/claude/lines';
 import { LiveSource } from '../../src/claude/live';
 import type { FileRef, SourceOp } from '../../src/monitor/contracts';
@@ -93,6 +93,20 @@ describe('activityDelta', () => {
     expect(d.commandTruncated).toBe(true);
     expect(locateDetail(s, 'nope')).toBeNull();
   });
+
+  it('Agent/Task launch prompts are the detail command: sanitized, bounded at MAX_FIELD', () => {
+    const s = createState();
+    applyOp(s, chunk(jsonl(
+      toolUse('a', 'Agent', { description: 'd', prompt: 'line 1\nkey sk-ant-abcdefghijkl\nline 3' }),
+      toolUse('t', 'Task', { description: 'd', prompt: 'y'.repeat(MAX_FIELD + 10) }),
+    )));
+    const a = locateDetail(s, `${SID}:tool:a`)!;
+    expect(a.command).toMatch(/^line 1\nkey .*\nline 3$/);
+    expect(a.command).not.toContain('sk-ant-abcdefghijkl');
+    const t = locateDetail(s, `${SID}:tool:t`)!;
+    expect(t.command!.length).toBe(MAX_FIELD);
+    expect(t.commandTruncated).toBe(true);
+  });
 });
 
 const DIR = path.resolve(__dirname, '../../fixtures/sessions/real-derived');
@@ -129,6 +143,7 @@ describe('detail parity on the real-derived fixture', () => {
       const read = async (f: FileRef, off: number, len: number) => files.get(f.agentId)!.subarray(off, off + len).toString('utf8');
       expect(snapshot(live)).toEqual(snapshot(mock));
       let compared = 0;
+      let prompts = 0;
       for (const a of snapshot(mock).activities) {
         if (a.kind !== 'tool' || !a.result) continue;
         const loc = locateDetail(live, a.id)!;
@@ -137,9 +152,14 @@ describe('detail parity on the real-derived fixture', () => {
         const viaRead = await resolveDetail(live, a.id, read);
         const inline = await resolveDetail(mock, a.id, read);
         expect(viaRead).toEqual(inline);
+        if (a.tool === 'Agent') {
+          expect(viaRead.command).toBeTruthy();
+          prompts++;
+        }
         compared++;
       }
       expect(compared).toBeGreaterThan(3);
+      expect(prompts).toBeGreaterThan(0);
     });
   }
 

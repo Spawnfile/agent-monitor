@@ -1,10 +1,10 @@
 // Right column: worktree list, commit graph, commit details. Inspect/highlight only — no Git actions.
 import type { Confidence, GitView, WorktreeView } from '../../src/shared/types';
 import { h, icon, cls, shortSha, fmtDateTime, shortPath, midText } from './dom';
-import { type Ctx, agentLabel, agentLabelTail, sectionHead, emptyNote } from './ctx';
+import { type Ctx, agentLabel, agentLabelTail, sectionHead, panelHead, emptyNote } from './ctx';
 import { renderGraph, attributionBadge } from '../graph';
 import { renderAffectedWorktrees } from './glance';
-import { commitWorktrees, plural, worktreeColor, worktreeGlance, worktreeName } from '../../src/shared/glance';
+import { commitWorktrees, plural, worktreeGlance, worktreeName } from '../../src/shared/glance';
 
 const GIT_STATE_COPY: Record<Exclude<GitView['state'], 'ok'>, { title: string; body: string; kind: 'info' | 'warning' }> = {
   'no-repo': { title: 'No Git repository', body: 'The session working directory is not inside a Git repository, so there are no worktrees or commits to show.', kind: 'info' },
@@ -73,7 +73,7 @@ function renderWorktrees(ctx: Ctx): HTMLElement {
     const agents = w.agentKeys.map((k) => h('span', { class: cls('chip', k === ctx.ui.selectedAgent && 'chip-on'), title: agentLabel(ctx, k) }, midText(agentLabel(ctx, k), { tail: agentLabelTail(ctx, k) || 12, title: false })));
     return h('li', null, h('button', {
       type: 'button',
-      class: cls('wt', `wt-c${worktreeColor(w.path, g.worktrees)}`, selected && 'is-selected', related.has(w.path) && 'is-related', w.prunable && 'wt-prunable'),
+      class: cls('wt', selected && 'is-selected', related.has(w.path) && 'is-related', w.prunable && 'wt-prunable'),
       'aria-pressed': selected ? 'true' : 'false',
       'data-focus': `wt:${w.path}`,
       'data-rove-item': '',
@@ -85,21 +85,26 @@ function renderWorktrees(ctx: Ctx): HTMLElement {
       w.detached
         ? h('span', { class: 'wt-branch wt-detached' }, 'detached HEAD')
         : w.branch ? h('span', { class: 'wt-branch', title: w.branch }, icon('branch'), h('span', { class: 'wt-branch-text' }, worktreeName(w))) : h('span', { class: 'wt-branch muted' }, 'no branch'),
-      wtPathLabel(w, g.repoRoot),
+      ctx.prefs.fields.paths ? wtPathLabel(w, g.repoRoot) : null,
       h('span', { class: 'wt-head mono', title: w.head ? `HEAD ${w.head}` : 'No commit yet' }, w.head ? shortSha(w.head) : 'no commit')),
     w.prunable ? h('span', { class: 'wt-note' }, icon('warning'), 'Folder no longer exists (prunable). Showing what Git last recorded.') : null,
     agents.length ? h('span', { class: 'wt-agents' }, h('span', { class: 'muted' }, 'Agents'), agents) : h('span', { class: 'wt-agents muted' }, 'No agent worked here')));
   });
   return h('section', { class: 'panel panel-worktrees', 'aria-label': 'Worktrees' },
-    sectionHead('Worktrees', h('span', { class: 'section-meta' },
-      g.worktrees.length ? `${plural(g.worktrees.length, 'worktree')} · ${g.worktrees.filter((w) => w.agentKeys.length).length} with agents` : null,
-      g.repoRoot ? h('span', { class: 'mono', title: g.repoRoot }, shortPath(g.repoRoot, 2)) : null)),
+    panelHead('Worktrees', h('span', { class: 'section-meta' },
+      g.worktrees.length ? h('span', null, plural(g.worktrees.length, 'worktree')) : null,
+      g.worktrees.length ? h('span', null, `${g.worktrees.filter((w) => w.agentKeys.length).length} with agents`) : null,
+      g.repoRoot && ctx.prefs.fields.paths ? h('span', { class: 'mono', title: g.repoRoot }, shortPath(g.repoRoot, 2)) : null)),
     items.length
       ? h('ul', { class: 'wt-list', 'data-rove': 'wt', 'data-scroll': 'wt' }, items)
-      : emptyNote('No worktrees reported', 'git worktree list returned nothing for this repository.'));
+      : g.hiddenWorktrees?.length
+        ? h('div', { class: 'state-pad' },
+            emptyNote('This session has not committed to any worktree yet.', `${plural(g.hiddenWorktrees.length, 'worktree')} in this repository ${g.hiddenWorktrees.length === 1 ? 'is' : 'are'} hidden by the "Worktrees shown" setting.`),
+            h('button', { type: 'button', class: 'btn', 'data-focus': 'wt-show-all', onclick: () => ctx.setPrefs({ ...ctx.prefs, worktreeScope: 'all' }) }, 'Show every worktree'))
+        : emptyNote('No worktrees reported', 'git worktree list returned nothing for this repository.'));
 }
 
-function renderCommitDetail(ctx: Ctx): HTMLElement | null {
+export function renderCommitDetail(ctx: Ctx): HTMLElement | null {
   const sha = ctx.ui.selectedCommit;
   const c = sha ? ctx.model.git.commits.find((x) => x.sha === sha) : undefined;
   if (!c) return null;
@@ -132,16 +137,26 @@ function renderCommitDetail(ctx: Ctx): HTMLElement | null {
         : h('pre', { class: 'out-pre sel', tabindex: 0 }, detail || '(no details returned)')));
 }
 
-export function renderGit(ctx: Ctx): HTMLElement {
+/** Note shown in place of worktrees / commits when there is no Git data; null when Git is fine. */
+function gitStateNote(ctx: Ctx, title: string): HTMLElement | null {
   const g = ctx.model.git;
-  if (g.state !== 'ok') {
-    const copy = GIT_STATE_COPY[g.state];
-    // 'disabled' carries its own explanation (e.g. "Collecting Git data…"); show it instead of the generic text.
-    const body = g.state === 'disabled' && g.message ? g.message : g.message ? `${copy.body} Details: ${g.message}` : copy.body;
-    return h('div', { class: 'git-col' },
-      h('section', { class: 'panel panel-graph' }, sectionHead('Git'),
-        h('div', { class: 'state-pad' }, emptyNote(copy.title, body, copy.kind))));
-  }
+  if (g.state === 'ok') return null;
+  const copy = GIT_STATE_COPY[g.state];
+  // 'disabled' carries its own explanation (e.g. "Collecting Git data…"); show it instead of the generic text.
+  const body = g.state === 'disabled' && g.message ? g.message : g.message ? `${copy.body} Details: ${g.message}` : copy.body;
+  return h('section', { class: 'panel panel-graph', 'aria-label': title },
+    h('div', { class: 'state-pad' }, emptyNote(copy.title, body, copy.kind)));
+}
+
+export function renderWorktreesPanel(ctx: Ctx): HTMLElement {
+  return gitStateNote(ctx, 'Worktrees') ?? renderWorktrees(ctx);
+}
+
+/** Commit graph, plus the selected commit's details when no Inspector panel is open to show them. */
+export function renderCommitsPanel(ctx: Ctx): HTMLElement {
+  const note = gitStateNote(ctx, 'Commits');
+  if (note) return note;
+  const g = ctx.model.git;
   const agentShas = new Map<string, Confidence>();
   if (ctx.ui.selectedAgent) {
     for (const c of g.commits) {
@@ -169,7 +184,8 @@ export function renderGit(ctx: Ctx): HTMLElement {
         agentLabel: (k) => agentLabel(ctx, k),
         agentTail: (k) => agentLabelTail(ctx, k),
         onSelect: (sha) => ctx.selectCommit(ctx.ui.selectedCommit === sha ? null : sha),
-        commitWorktrees: (sha) => (byCommit.get(sha) ?? []).map((p) => wgByPath.get(p)!).filter(Boolean).map((w) => ({ color: w.color, name: w.name })),
+        commitWorktrees: (sha) => (byCommit.get(sha) ?? []).map((p) => wgByPath.get(p)?.name).filter((n): n is string => !!n),
+        timestamps: ctx.prefs.fields.timestamps,
         worktreeShas,
         onLoadMore: () => ctx.loadMoreCommits(),
         loadingMore: ctx.loadingMoreFrom !== null,
@@ -180,7 +196,6 @@ export function renderGit(ctx: Ctx): HTMLElement {
     ? h('span', { class: 'section-meta' }, agentShas.size ? `${agentShas.size} commit${agentShas.size === 1 ? '' : 's'} claimed by ${agentLabel(ctx, ctx.ui.selectedAgent)}` : `No commits claimed by ${agentLabel(ctx, ctx.ui.selectedAgent)}`)
     : null;
   return h('div', { class: 'git-col' },
-    renderWorktrees(ctx),
-    h('section', { class: 'panel panel-graph', 'aria-label': 'Commit graph' }, sectionHead('Commits', hl, legend), renderAffectedWorktrees(ctx), graph),
-    renderCommitDetail(ctx));
+    h('section', { class: 'panel panel-graph', 'aria-label': 'Commit graph' }, h('div', { class: 'section-head' }, hl, legend), renderAffectedWorktrees(ctx), graph),
+    ctx.shown.has('inspector') ? null : renderCommitDetail(ctx));
 }

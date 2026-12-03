@@ -60,7 +60,8 @@ function parallelWorktrees(): MockScenario {
   const c2 = commit('pw:c2', [c1.sha], 'test: mock config tests', 120);
   const a1 = commit('pw:a1', [c2.sha], 'feat: add mock parser', 1200 + 23);
   const a2 = commit('pw:a2', [a1.sha], 'fix: mock parser lint warnings', 1200 + 35);
-  const b1 = commit('pw:b1', [c2.sha], 'docs: add mock user guide', 1200 + 30);
+  const d1 = commit('pw:d1', [c2.sha], 'docs: draft getting-started section', 1200 + 18);
+  const b1 = commit('pw:b1', [d1.sha], 'docs: add mock user guide', 1200 + 30);
 
   type State = { commits: MockCommit[]; branches: Record<string, string>; wts: MockWorktree[] };
   const snap = (s: State): GitSnapshot => gitOk(REPO, s.wts, withRefs(s.commits, s.branches, 'main'));
@@ -85,11 +86,44 @@ function parallelWorktrees(): MockScenario {
   });
   const s2: State = { ...s1, branches: { ...s1.branches, 'agent/feat-b': c2.sha }, wts: [...s1.wts, wt(WT_B, c2.sha, 'agent/feat-b')] };
   tl.git(3700, snap(s2));
+  const sD: State = { ...s2, commits: [...s2.commits, d1], branches: { ...s2.branches, 'agent/feat-b': d1.sha }, wts: [mainWt, wt(WT_A, c2.sha, 'agent/feat-a'), wt(WT_B, d1.sha, 'agent/feat-b')] };
+  tl.git(18000, snap(sD));
 
   // --- three parallel subagents (M01) ---
-  const optA: SpawnOpts = { agentId: 'mock-agent-0a', agentType: 'general-purpose', description: 'Mock: implement parser', prompt: 'Synthetic: implement the parser in the feat-a worktree and commit.', cwd: WT_A, gitBranch: 'agent/feat-a', spawnDepth: 1, async: true };
-  const optB: SpawnOpts = { agentId: 'mock-agent-0b', agentType: 'general-purpose', description: 'Mock: write docs', prompt: 'Synthetic: write the user guide in the feat-b worktree.', cwd: WT_B, gitBranch: 'agent/feat-b', spawnDepth: 1, async: true };
-  const optC: SpawnOpts = { agentId: 'mock-agent-0c', agentType: 'mock-linter', description: 'Mock: lint main', prompt: 'Synthetic: run type checks on main and report.', cwd: REPO, gitBranch: 'main', spawnDepth: 1, async: false };
+  const optA: SpawnOpts = {
+    agentId: 'mock-agent-0a', agentType: 'general-purpose', description: 'Mock: implement parser',
+    prompt: [
+      'Synthetic prompt. Work only in the worktree /mock/repo-wt/feat-a (branch agent/feat-a).',
+      '',
+      'Goal: implement `parse(src)` in src/parser.ts so it splits the input into lines.',
+      '1. Read src/parser.ts and the existing tests.',
+      '2. Implement the function; keep the public signature.',
+      '3. Run `npm test` and `npm run lint`; fix what you can.',
+      '4. Commit with a conventional message (feat: …), then start `npm run watch` in the background.',
+      '',
+      'Report the commit hash and anything left failing.',
+    ].join('\n'),
+    cwd: WT_A, gitBranch: 'agent/feat-a', spawnDepth: 1, async: true,
+  };
+  const optB: SpawnOpts = {
+    agentId: 'mock-agent-0b', agentType: 'general-purpose', description: 'Mock: write docs',
+    prompt: [
+      'Synthetic prompt. Write the user guide in /mock/repo-wt/feat-b (branch agent/feat-b).',
+      '',
+      '- Delegate the getting-started section to a writer subagent and wait for it.',
+      '- Lint the docs with markdownlint before committing.',
+      '- Commit the remaining docs yourself (quiet commit is fine).',
+    ].join('\n'),
+    cwd: WT_B, gitBranch: 'agent/feat-b', spawnDepth: 1, async: true,
+  };
+  const optC: SpawnOpts = {
+    agentId: 'mock-agent-0c', agentType: 'mock-linter', description: 'Mock: lint main',
+    prompt: [
+      'Synthetic prompt. On main (/mock/repo), run the type checker.',
+      'If it fails, stop and report the first error verbatim. Do not edit files.',
+    ].join('\n'),
+    cwd: REPO, gitBranch: 'main', spawnDepth: 1, async: false,
+  };
   const A = spawn(tl, root, 4000, optA);
   const B = spawn(tl, root, 4500, optB);
   const C = spawn(tl, root, 5000, optC);
@@ -110,7 +144,7 @@ function parallelWorktrees(): MockScenario {
     stdout: `[agent/feat-a ${short(a1.sha)}] feat: add mock parser\n 2 files changed, 41 insertions(+), 3 deletions(-)\n`,
     description: 'Commit parser',
   });
-  const s3: State = { ...s2, commits: [...s2.commits, a1], branches: { ...s2.branches, 'agent/feat-a': a1.sha }, wts: [mainWt, wt(WT_A, a1.sha, 'agent/feat-a'), wt(WT_B, c2.sha, 'agent/feat-b')] };
+  const s3: State = { ...sD, commits: [...sD.commits, a1], branches: { ...sD.branches, 'agent/feat-a': a1.sha }, wts: [mainWt, wt(WT_A, a1.sha, 'agent/feat-a'), wt(WT_B, d1.sha, 'agent/feat-b')] };
   tl.git(23000, snap(s3));
   const bgId = a.call(24000, 'Bash', { command: 'npm run watch', description: 'Start watcher in background', run_in_background: true });
   a.shell(33000, 34200, 'git commit -am "fix: mock parser lint warnings"', {
@@ -123,15 +157,34 @@ function parallelWorktrees(): MockScenario {
   const b = B.child;
   b.say(7000, 'Mock: outlining docs.');
   b.tool(8000, 8200, 'Glob', { pattern: 'docs/**/*.md' }, 'docs/index.md');
-  const optD: SpawnOpts = { agentId: 'mock-agent-0d', agentType: 'mock-writer', description: 'Mock: draft guide section', prompt: 'Synthetic: draft the getting-started section.', cwd: `${WT_B}/docs`, gitBranch: 'agent/feat-b', spawnDepth: 2, async: false };
+  b.shell(8500, 9200, 'git status --short', { stdout: '', description: 'Check worktree is clean' });
+  const optD: SpawnOpts = {
+    agentId: 'mock-agent-0d', agentType: 'mock-writer', description: 'Mock: draft guide section',
+    prompt: [
+      'Synthetic prompt. In /mock/repo-wt/feat-b/docs, draft docs/guide.md with a "Getting started" section:',
+      'install, first run, where logs go. Keep it under 40 lines.',
+      'Commit only guide.md with message "docs: draft getting-started section".',
+    ].join('\n'),
+    cwd: `${WT_B}/docs`, gitBranch: 'agent/feat-b', spawnDepth: 2, async: false,
+  };
   const D = spawn(tl, b, 10000, optD);
   const d = D.child;
   d.tool(11000, 11200, 'Read', { file_path: `${WT_B}/docs/index.md` }, '# Mock docs index\n');
   d.tool(13000, 13400, 'Write', { file_path: `${WT_B}/docs/guide.md`, content: '# Mock guide\n' }, 'File created successfully (mock).');
   d.shell(16000, 16300, 'ls', { stdout: 'guide.md\nindex.md\n' });
+  d.shell(17000, 17600, 'git add guide.md && git commit -m "docs: draft getting-started section"', {
+    stdout: `[agent/feat-b ${short(d1.sha)}] docs: draft getting-started section\n 1 file changed, 12 insertions(+)\n create mode 100644 docs/guide.md\n`,
+    description: 'Commit guide draft',
+  });
   d.say(20000, 'Mock: section drafted.');
   tl.meta(20500, d.metaFile, { ...D.meta, finished: true });
   b.result(21000, D.toolUseId, [{ type: 'text', text: 'Mock: section drafted.' }], { toolUseResult: agentResult(optD, 'completed') });
+  b.shell(24000, 25500, 'npx markdownlint-cli2 "docs/**/*.md"', {
+    stdout: 'markdownlint-cli2 v0.0.0-mock\nLinting: 2 file(s)\n',
+    stderr: 'docs/guide.md:7 MD013/line-length Line length [Expected: 80; Actual: 96]\n',
+    isError: true, description: 'Lint docs',
+  });
+  b.tool(26000, 26300, 'Edit', { file_path: `${WT_B}/docs/guide.md`, old_string: 'long line', new_string: 'short line' }, 'The file has been updated (mock).');
   b.shell(28000, 28900, 'git add docs && git commit -q -m "docs: add mock user guide"', { stdout: '', description: 'Commit docs quietly' });
   const s4: State = { ...s3, commits: [...s3.commits, b1], branches: { ...s3.branches, 'agent/feat-b': b1.sha }, wts: [mainWt, wt(WT_A, a1.sha, 'agent/feat-a'), wt(WT_B, b1.sha, 'agent/feat-b')] };
   tl.git(30000, snap(s4));
@@ -142,6 +195,7 @@ function parallelWorktrees(): MockScenario {
 
   // Agent C: fails (explicit is_error on the Agent tool_result in root — VALIDATION C14).
   const c = C.child;
+  c.shell(6000, 6400, 'git rev-parse --abbrev-ref HEAD', { stdout: 'main\n', description: 'Confirm branch' });
   c.shell(9000, 11500, 'npx tsc --noEmit', {
     stdout: '', stderr: "src/config.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'. (mock)\n", isError: true, description: 'Type check',
   });
@@ -161,7 +215,7 @@ function parallelWorktrees(): MockScenario {
     description:
       'Root + 3 parallel subagents (M01) and a nested child spawned from a subagent, spawnDepth 2 (M02); main + 2 linked worktrees (M03); ' +
       'shell success, stderr/is_error and >64 KiB output (M05); background command with no result (M06); ' +
-      'commit with verified hash in stdout vs. commit observed on a worktree without a claim (M08); agents finishing over time, one failed agent.',
+      'commits with verified hashes in stdout (one by the nested child) vs. a commit observed on a worktree without a claim (M08); agents finishing over time, one failed agent.',
     mIds: ['M01', 'M02', 'M03', 'M05', 'M06', 'M08'],
     initialGit,
     events: tl.build(),
@@ -201,15 +255,15 @@ function mergeDetached(): MockScenario {
   root.prompt(0, 'Mock task: finish feature/x, inspect step 1 detached, then merge (synthetic prompt).');
 
   // Z: earlier agent that worked in the old spike worktree (later deleted → prunable, M12).
-  const optZ: SpawnOpts = { agentId: 'mock-agent-1z', agentType: 'general-purpose', description: 'Mock: check old spike', prompt: 'Synthetic: summarise the spike worktree.', cwd: WT_S, gitBranch: 'spike/old', spawnDepth: 1, async: true };
+  const optZ: SpawnOpts = { agentId: 'mock-agent-1z', agentType: 'general-purpose', description: 'Mock: check old spike', prompt: 'Synthetic prompt. Look at the old spike worktree and summarise what is uncommitted.\nRecommend keep or delete.', cwd: WT_S, gitBranch: 'spike/old', spawnDepth: 1, async: true };
   const Z = spawn(tl, root, 1000, optZ);
   Z.child.shell(2000, 2400, 'git status --short', { stdout: ' M notes.md\n' });
   Z.child.say(3000, 'Mock: spike is obsolete.');
   tl.meta(3500, Z.child.metaFile, { ...Z.meta, finished: true });
 
-  const optX: SpawnOpts = { agentId: 'mock-agent-1x', agentType: 'general-purpose', description: 'Mock: finish feature x', prompt: 'Synthetic: implement step 2 on feature/x.', cwd: WT_X, gitBranch: 'feature/x', spawnDepth: 1, async: true };
+  const optX: SpawnOpts = { agentId: 'mock-agent-1x', agentType: 'general-purpose', description: 'Mock: finish feature x', prompt: 'Synthetic prompt. In /mock/repo-wt/feature-x implement step 2 of feature x.\nRun the unit tests, then commit as "feat(x): mock step 2" and report the hash.', cwd: WT_X, gitBranch: 'feature/x', spawnDepth: 1, async: true };
   const X = spawn(tl, root, 4000, optX);
-  const optY: SpawnOpts = { agentId: 'mock-agent-1y', agentType: 'mock-reviewer', description: 'Mock: inspect step 1', prompt: 'Synthetic: review step 1 at a detached HEAD.', cwd: WT_I, gitBranch: 'HEAD', spawnDepth: 1, async: true };
+  const optY: SpawnOpts = { agentId: 'mock-agent-1y', agentType: 'mock-reviewer', description: 'Mock: inspect step 1', prompt: 'Synthetic prompt. Review step 1 in the detached worktree /mock/repo-wt/inspect.\nRun its tests; do not commit. Report failures with file and line.', cwd: WT_I, gitBranch: 'HEAD', spawnDepth: 1, async: true };
 
   root.shell(4500, 5000, `git worktree add --detach ../repo-wt/inspect ${short(f1.sha)}`, {
     stdout: `Preparing worktree (detached HEAD ${short(f1.sha)})\nHEAD is now at ${short(f1.sha)} feat(x): mock step 1\n`,
@@ -219,13 +273,17 @@ function mergeDetached(): MockScenario {
   const Y = spawn(tl, root, 5500, optY);
 
   X.child.tool(6000, 6300, 'Edit', { file_path: `${WT_X}/src/x.ts`, old_string: 'step1', new_string: 'step2' }, 'The file has been updated (mock).');
+  X.child.shell(7000, 7800, 'npm test -- x', { stdout: ' ✓ x.test.ts (3 tests)\n Test Files  1 passed (1)\n', description: 'Run feature x tests' });
   X.child.shell(8000, 8600, 'git commit -am "feat(x): mock step 2"', { stdout: `[feature/x ${short(f2.sha)}] feat(x): mock step 2\n 1 file changed, 5 insertions(+)\n` });
   const wts9 = [mainAt(m1.sha), wt(WT_X, f2.sha, 'feature/x'), wt(WT_I, f1.sha, undefined), wt(WT_S, s1.sha, 'spike/old')];
   tl.git(9000, snap([m0, m1, s1, f1, f2], { main: m1.sha, 'feature/x': f2.sha, 'spike/old': s1.sha }, wts9));
   X.child.say(9500, 'Mock: step 2 committed.');
 
   Y.child.shell(7000, 7400, 'git log --oneline -1', { stdout: `${short(f1.sha)} feat(x): mock step 1\n` });
-  Y.child.say(10000, 'Mock: step 1 looks fine.');
+  Y.child.shell(8000, 9200, 'npm test -- x', {
+    stdout: ' ✗ x.test.ts > step 1 > handles empty input (mock)\n', stderr: 'AssertionError: expected [] to equal [""] (mock)\n', isError: true, description: 'Run step 1 tests',
+  });
+  Y.child.say(10000, 'Mock: step 1 has one failing edge case.');
 
   // Old spike worktree directory deleted outside git → prunable.
   root.shell(12000, 12300, 'rm -rf ../repo-wt/old-spike', { stdout: '' });
@@ -364,7 +422,7 @@ function windowsPaths(): MockScenario {
   });
   tl.git(2800, gitOk(GIT_REPO, [mainWt, wt(GIT_WT, w1.sha, 'fix/win')], withRefs([w0, w1], { main: w1.sha, 'fix/win': w1.sha }, 'main')));
 
-  const optW: SpawnOpts = { agentId: 'mock-agent-2w', agentType: 'general-purpose', description: 'Mock: fix windows paths', prompt: 'Synthetic: normalise path separators.', cwd: 'C:\\mock\\repo-wt\\fix-win\\src', gitBranch: 'fix/win', spawnDepth: 1, async: true };
+  const optW: SpawnOpts = { agentId: 'mock-agent-2w', agentType: 'general-purpose', description: 'Mock: fix windows paths', prompt: 'Synthetic prompt. In C:\\mock\\repo-wt\\fix-win normalise path separators in src\\paths.ts.\nRun npm test in PowerShell and commit the fix.', cwd: 'C:\\mock\\repo-wt\\fix-win\\src', gitBranch: 'fix/win', spawnDepth: 1, async: true };
   const W = spawn(tl, root, 3000, optW);
   const w = W.child;
   w.tool(4000, 4200, 'Read', { file_path: 'C:\\mock\\repo-wt\\fix-win\\src\\paths.ts' }, 'export const sep = "/"; // mock\r\n');
@@ -406,6 +464,9 @@ function empty(): MockScenario {
 }
 
 export const scenarios: MockScenario[] = [parallelWorktrees(), mergeDetached(), robustness(), windowsPaths(), empty()];
+
+/** "Several sessions" in Open Mock Scenario: these scenarios are tracked together, each with its own replay. */
+export const SEVERAL_SESSIONS = ['parallel-worktrees', 'merge-detached', 'windows-paths'];
 
 export function getScenario(id: string): MockScenario | undefined {
   return scenarios.find((s) => s.id === id);

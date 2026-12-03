@@ -1,0 +1,269 @@
+/* Agent graph + Inspector panels. Colour only for meaning: signal = running / selected, attn = waiting,
+   error = failed. Everything else is graphite ink on the panel background. */
+
+.graph-panel, .inspector-panel {
+  --g-signal: var(--am-signal, var(--vscode-focusBorder, #7fa7c9));
+  --g-signal-weak: var(--am-signal-weak, color-mix(in srgb, var(--g-signal) 18%, var(--am-bg)));
+  --g-attn: var(--am-attn, var(--vscode-editorWarning-foreground, #d9a45b));
+  --g-attn-weak: var(--am-attn-weak, color-mix(in srgb, var(--g-attn) 18%, var(--am-bg)));
+  --g-err: var(--am-err, var(--vscode-errorForeground));
+  --g-card: color-mix(in srgb, var(--am-ink) 4%, var(--am-bg));
+  --g-term: var(--am-code-bg);
+}
+
+/* ---------- graph canvas ---------- */
+
+.graph-panel { position: relative; height: 100%; overflow: hidden; }
+.agent-graph-wrap { position: absolute; inset: 0; }
+.graph-panel .react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--am-ink-3);
+  --xy-edge-stroke-width: 1.25;
+  --xy-edge-label-background-color: var(--am-bg);
+  --xy-edge-label-color: var(--am-ink-2);
+  --xy-handle-background-color: transparent;
+  --xy-handle-border-color: transparent;
+  --xy-node-boxshadow-selected: none;
+  --xy-node-border-radius: 6px;
+  background: transparent;
+  font-family: var(--am-ui);
+}
+.graph-panel .react-flow__handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; }
+.graph-panel .react-flow__node { cursor: pointer; }
+.graph-panel .react-flow__node:focus-visible { outline: none; }
+.graph-panel .react-flow__node:focus-visible > .gn { outline: 2px solid var(--am-focus); outline-offset: 2px; }
+
+.graph-empty, .in-empty {
+  padding: 24px 16px; color: var(--am-ink-2); font-size: 12px; line-height: 1.5; max-width: 42ch;
+}
+
+/* edges */
+.graph-panel .ge.is-dashed path { stroke-dasharray: 4 4; }
+.graph-panel .ge-run path { stroke: color-mix(in srgb, var(--am-ink) 22%, var(--am-bg)); }
+.graph-panel .ge.is-live path { stroke: var(--g-signal); stroke-width: 1.75; }
+.graph-panel .ge-label {
+  position: absolute; max-width: 250px; padding: 1px 8px; border: 1px solid var(--am-rule); border-radius: 9px;
+  background: var(--am-bg); color: var(--am-ink-2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none;
+}
+.graph-panel .ge-label.is-live { color: var(--am-ink); border-color: var(--g-signal); }
+
+/* toolbar */
+.graph-panel .graph-tools { display: flex; gap: 4px; margin: 8px; z-index: 10; }
+.graph-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+  border: 1px solid var(--am-rule); border-radius: 4px; background: var(--am-bg); color: var(--am-ink-2);
+  font-size: 11px; cursor: pointer;
+}
+.graph-btn:hover:not(:disabled) { color: var(--am-ink); background: var(--am-hover); }
+.graph-btn:focus-visible { outline: 1px solid var(--am-focus); outline-offset: 1px; }
+.graph-btn:disabled { opacity: .5; cursor: default; }
+.graph-btn-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
+.graph-btn.is-on { color: var(--am-ink); border-color: var(--g-signal); }
+.graph-btn.is-on .graph-btn-dot { background: var(--g-signal); border-color: var(--g-signal); }
+
+/* ---------- nodes ---------- */
+
+.gn {
+  box-sizing: border-box; width: 260px; height: 100%; border: 1px solid var(--am-rule); border-radius: 8px;
+  background: var(--am-bg); color: var(--am-ink); font-size: 12px; line-height: 1.35; overflow: hidden;
+}
+.gn.is-selected { box-shadow: 0 0 0 2px var(--g-signal); }
+
+/* agent */
+.gn-agent {
+  display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 12px;
+  border-color: color-mix(in srgb, var(--am-ink) 28%, var(--am-bg)); background: var(--g-card);
+}
+.gn-agent.is-lead { border-width: 1.5px; border-color: color-mix(in srgb, var(--am-ink) 55%, var(--am-bg)); }
+.gn-agent.is-running { border: 1.5px solid var(--g-signal); background: color-mix(in srgb, var(--g-signal) 7%, var(--am-bg)); }
+.gn-agent.is-failed { border-color: var(--g-err); }
+.gn-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.gn-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--am-ink-3); }
+.gn-agent.is-running .gn-dot { background: var(--g-signal); animation: gn-breathe 1.8s ease-in-out infinite; }
+.gn-agent.is-failed .gn-dot { background: var(--g-err); }
+.gn-agent.is-open .gn-dot { background: transparent; border: 1px solid var(--am-ink-2); }
+.gn-name { flex: 0 0 auto; max-width: 72%; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-id { flex: 0 10 auto; min-width: 0; font-family: var(--am-mono); font-size: 11px; color: var(--am-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-pill {
+  margin-left: auto; flex: none; padding: 1px 7px; border-radius: 9px; font-size: 11px;
+  color: var(--am-ink-2); background: color-mix(in srgb, var(--am-ink) 9%, var(--am-bg));
+}
+.gn-agent.is-running .gn-pill { color: var(--am-ink); background: var(--g-signal-weak); }
+.gn-agent.is-failed .gn-pill { color: var(--g-err); background: color-mix(in srgb, var(--g-err) 14%, var(--am-bg)); }
+.gn-now { font-size: 12px; color: var(--am-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-now .gn-tool { color: var(--am-ink); font-weight: 600; }
+.gn-now.is-pending .gn-tool { color: var(--g-attn); }
+.gn-now.is-error .gn-tool { color: var(--g-err); }
+.gn-muted { color: var(--am-ink-3); }
+.gn-chips { display: flex; gap: 4px; flex-wrap: wrap; overflow: hidden; height: 18px; }
+.gn-chips:empty { display: none; }
+.gn-chip {
+  flex: none; padding: 1px 6px; border-radius: 3px; font-size: 11px; color: var(--am-ink-2);
+  background: color-mix(in srgb, var(--am-ink) 8%, var(--am-bg));
+}
+.gn-chip b { color: var(--am-ink); font-weight: 600; }
+.gn-chip.c-err, .gn-chip.c-err b { color: var(--g-err); }
+
+/* terminal run: a single-line pill */
+.gn-term {
+  display: flex; align-items: center; gap: 7px; padding: 0 12px; border-radius: 14px; background: var(--g-term);
+  border-color: transparent; font-family: var(--am-mono); font-size: 11.5px; color: var(--am-ink);
+}
+.gn-prompt { color: var(--am-ink-3); flex: none; }
+.gn-cmd { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-term.is-pending { border-color: var(--g-attn); background: color-mix(in srgb, var(--g-attn) 10%, var(--g-term)); }
+.gn-term.is-error { border-color: var(--g-err); background: color-mix(in srgb, var(--g-err) 8%, var(--g-term)); }
+.gn-term.is-interrupted { border-color: color-mix(in srgb, var(--g-attn) 50%, var(--am-bg)); border-style: dashed; }
+.gn-exit { flex: none; font-size: 10.5px; color: var(--g-err); }
+.gn-pend { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--g-attn); animation: gn-breathe 1.2s ease-in-out infinite; }
+
+/* commit: the git-commit glyph (a ring on a line), sha, subject, worktree */
+.gn-commit {
+  display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 12px 0 30px; position: relative;
+  border-color: color-mix(in srgb, var(--am-ink) 40%, var(--am-bg));
+}
+.gn-commit.conf-inferred, .gn-commit.conf-unknown { border-style: dashed; }
+.gn-commit::before {
+  content: ''; position: absolute; left: 15px; top: 0; bottom: 0; width: 1.5px; background: color-mix(in srgb, var(--am-ink) 35%, var(--am-bg));
+}
+.gn-commit-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gn-commit-mark {
+  position: absolute; left: 10px; top: calc(50% - 6px); width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--am-ink); background: var(--am-bg); box-sizing: border-box;
+}
+.gn-sha { font-family: var(--am-mono); font-size: 11.5px; color: var(--am-ink); font-weight: 600; }
+.gn-wt {
+  margin-left: auto; padding: 0 6px; border: 1px solid var(--am-rule); border-radius: 3px; font-size: 11px;
+  color: var(--am-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px;
+}
+.gn-subject { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+
+/* "N more" stub */
+.gn-more {
+  display: flex; align-items: center; justify-content: center; border-style: dashed; background: transparent;
+  color: var(--am-ink-2); font-size: 11px; border-radius: 12px;
+}
+
+@keyframes gn-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+/* ---------- inspector ---------- */
+
+.inspector-panel { height: 100%; overflow: auto; }
+.in-body { padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 16px; max-width: 78ch; }
+.in-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.in-kind { width: 100%; font-size: 11px; color: var(--am-ink-2); }
+.in-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.in-id, .in-sha { font-family: var(--am-mono); font-weight: 400; font-size: .85em; color: var(--am-ink-2); }
+.in-pill {
+  padding: 1px 7px; border-radius: 9px; font-size: 11px; color: var(--am-ink-2);
+  background: color-mix(in srgb, var(--am-ink) 8%, var(--am-bg));
+}
+.in-pill.st-running { color: var(--am-ink); background: var(--g-signal-weak); }
+.in-pill.st-pending { color: var(--am-ink); background: var(--g-attn-weak); }
+.in-pill.st-failed { color: var(--g-err); background: color-mix(in srgb, var(--g-err) 14%, var(--am-bg)); }
+.in-refs { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.in-ref { padding: 0 6px; border: 1px solid var(--am-rule); border-radius: 3px; font-size: 11px; color: var(--am-ink-2); }
+
+.in-sec { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.in-cap { font-size: 11px; color: var(--am-ink-2); }
+.in-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 16px; }
+.in-field { min-width: 0; }
+.in-val { font-size: 12.5px; overflow-wrap: anywhere; margin-top: 2px; }
+.in-muted { color: var(--am-ink-2); font-size: 12px; }
+.in-note { color: var(--am-ink-2); font-size: 11px; }
+.in-err { color: var(--g-err); }
+.in-attn { color: var(--g-attn); font-size: 11px; }
+
+.in-lead { font-size: 13px; font-weight: 600; }
+.in-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.in-text.is-mono { font-family: var(--am-mono); font-size: 12px; }
+.in-text.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
+.in-more, .in-link {
+  text-align: left;
+  align-self: flex-start; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground);
+  font-size: 12px; cursor: pointer;
+}
+.in-cap .in-link { font-size: 11px; }
+.in-link { display: inline-block; max-width: 100%; vertical-align: bottom; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in-more:hover, .in-link:hover { text-decoration: underline; }
+.in-more:focus-visible, .in-link:focus-visible, .in-run:focus-visible, .in-commit:focus-visible, .in-now:focus-visible {
+  outline: 1px solid var(--am-focus); outline-offset: 1px;
+}
+
+.in-pre {
+  margin: 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 4px; background: var(--am-code-bg);
+  font-family: var(--am-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.in-pre.is-error { box-shadow: inset 3px 0 0 var(--g-err); }
+
+.in-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; }
+.in-list > li { min-width: 0; }
+.in-run, .in-commit, .in-now {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 6px; margin-left: -6px; border: 0;
+  border-radius: 3px; background: none; text-align: left; cursor: pointer; min-width: 0;
+}
+.in-run:hover, .in-commit:hover, .in-now:hover { background: var(--am-hover); }
+.in-run-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--am-ink-3); }
+.in-run.is-pending .in-run-dot { background: var(--g-attn); }
+.in-run.is-error .in-run-dot { background: var(--g-err); }
+.in-run-cmd, .in-subj { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in-run-cmd { font-family: var(--am-mono); font-size: 11.5px; }
+.in-now { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in-now .in-tool { font-weight: 600; }
+.in-now.is-pending .in-tool { color: var(--g-attn); }
+.in-now.is-error .in-tool { color: var(--g-err); }
+
+@media (prefers-reduced-motion: reduce) {
+  .gn-agent.is-running .gn-dot, .gn-pend { animation: none; }
+}
+
+.graph-panel .react-flow__attribution { background: transparent; opacity: .45; font-size: 9px; }
+.graph-panel .react-flow__attribution a { color: var(--am-ink-2); }
+
+.in-session {
+  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 16px 0; max-width: 78ch;
+  color: var(--am-ink-2); font-size: 11px;
+}
+.in-session-glyph {
+  flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--am-ink) 40%, var(--am-bg)); border-radius: 3px;
+  color: var(--am-ink); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1;
+}
+.in-session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.in-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--g-signal); }
+
+/* ---------- board mini graph (webview/graph/mini.ts) ---------- */
+
+.mini-graph {
+  --mg-signal: var(--am-signal, var(--vscode-focusBorder, #7fa7c9));
+  --mg-err: var(--am-err, var(--vscode-errorForeground, #f14c4c));
+  --mg-ink: var(--am-ink, var(--vscode-foreground));
+  --mg-ink-2: var(--am-ink-2, color-mix(in srgb, var(--mg-ink) 70%, transparent));
+  --mg-ink-3: var(--am-ink-3, color-mix(in srgb, var(--mg-ink) 45%, transparent));
+  --mg-bg: var(--am-bg, var(--vscode-editor-background));
+  display: block; max-width: 100%; overflow: hidden;
+  font-family: var(--am-ui, inherit); font-size: 11px;
+}
+.mini-graph .mg-edge { fill: none; stroke: var(--mg-ink-3); stroke-width: 1; shape-rendering: crispEdges; }
+.mini-graph .mg-edge.is-running { stroke: var(--mg-signal); }
+.mini-graph .mg-node { cursor: pointer; outline: none; }
+.mini-graph .mg-hit { fill: transparent; }
+.mini-graph .mg-body { fill: var(--mg-bg); stroke: var(--mg-ink-3); stroke-width: 1.5; }
+.mini-graph .is-done .mg-body { fill: var(--mg-ink-3); }
+.mini-graph .is-running .mg-body { fill: var(--mg-signal); stroke: var(--mg-signal); }
+.mini-graph .is-failed .mg-body { stroke: var(--mg-err); stroke-width: 2; }
+.mini-graph .mg-label { fill: var(--mg-ink-2); font-size: 11px; }
+.mini-graph .is-running .mg-label { fill: var(--mg-ink); }
+.mini-graph .is-failed .mg-label { fill: var(--mg-err); }
+.mini-graph .mg-diamond { fill: var(--mg-ink-2); }
+.mini-graph .mg-ring {
+  fill: none; stroke: var(--mg-signal); stroke-width: 1.25; opacity: .5;
+  transform-box: fill-box; transform-origin: center; animation: mg-breathe 2.4s ease-in-out infinite;
+}
+@keyframes mg-breathe { 0%, 100% { transform: scale(1); opacity: .55; } 50% { transform: scale(1.3); opacity: .1; } }
+@media (prefers-reduced-motion: reduce) { .mini-graph .mg-ring { animation: none; opacity: .5; } }
+.mini-graph .mg-node:hover .mg-body { stroke: var(--mg-ink); }
+.mini-graph .mg-node:hover .mg-label, .mini-graph .mg-node:hover .mg-diamond { fill: var(--mg-ink); }
+.mini-graph .mg-node:focus-visible .mg-hit { stroke: var(--am-focus, var(--vscode-focusBorder)); stroke-width: 1.5; }
+.mini-graph .mg-more, .mini-graph .mg-empty { fill: var(--mg-ink-3); font-size: 11px; }

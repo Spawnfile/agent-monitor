@@ -1,10 +1,10 @@
 // Host-side orchestration: one active source (Live or Mock) → reducer → correlate → ViewModel.
 // No `vscode` import and no direct fs / child_process use: every side effect is an injected dependency,
 // so this module is unit-testable and Mock Mode provably never touches disk or Git.
-import type { ActivityView, GitView, ReplayView, SessionInfo, ToolResultView, ViewModel } from '../shared/types';
+import { DEFAULT_VIEW_PREFS, type ActivityView, type GitView, type ReplayView, type SessionInfo, type ToolResultView, type ViewModel, type WorktreeScope } from '../shared/types';
 import type { FileRef, GitSnapshot, SessionSnapshot, SourceOp } from './contracts';
-import { activityDelta, applyOp, createState, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
-import { correlate, isUnlistedClaudeWorktree } from './correlate';
+import { activityDelta, applyOp, createState, latestByAgent, resolveDetail, snapshot, type SessionState } from '../claude/reducer';
+import { committedWorktrees, correlate, isUnlistedClaudeWorktree } from './correlate';
 import { Replay, type ReplayClock, type ReplaySpeed } from '../mock/replay';
 import { getScenario, scenarios, type MockScenario } from '../mock/scenarios';
 import { MOCK_EPOCH_MS } from '../mock/builders';
@@ -28,6 +28,9 @@ export interface LiveHandle {
 
 /** Activity rows travel separately from the model (HostMessage 'activities'). */
 export interface ActivityDelta { epoch: number; reset: boolean; rows: ActivityView[]; total: number }
+/** Board pane inputs: newest activity per agent key (a tool call wins over messages) and worktrees this session
+ *  committed into → its commit shas there (see committedWorktrees). */
+export interface PaneData { latest: Map<string, ActivityView>; worktreeCommits: Map<string, string[]> }
 /** Reply for HostMessage 'activityDetail'. */
 export interface ActivityDetailReply { id: string; command?: string; result: ToolResultView | null; error?: string }
 
@@ -53,6 +56,7 @@ export interface ControllerOptions {
   gitIntervalMs?: number;
   commitLimit?: number;
   pollMs?: number;
+  worktreeScope?: WorktreeScope;
 }
 
 export interface OpenMockOptions {
@@ -146,6 +150,7 @@ export class MonitorController {
   private commitLimit: number;
   private baseCommitLimit: number;
   private pollMs: number;
+  private worktreeScope: WorktreeScope;
 
   constructor(private readonly deps: ControllerDeps, opts: ControllerOptions = {}) {
     this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
@@ -153,6 +158,7 @@ export class MonitorController {
     this.commitLimit = opts.commitLimit ?? 100;
     this.baseCommitLimit = this.commitLimit;
     this.pollMs = opts.pollMs ?? 1500;
+    this.worktreeScope = opts.worktreeScope ?? DEFAULT_VIEW_PREFS.worktreeScope;
   }
 
   // ───────────────────────── public API ─────────────────────────
@@ -313,8 +319,20 @@ export class MonitorController {
     return sanitizeText(text);
   }
 
-  setOptions(o: { commitLimit?: number; pollMs?: number }): void {
+  /** What a board pane needs beyond the ViewModel. */
+  paneData(): PaneData {
+    return {
+      latest: latestByAgent(this.state),
+      worktreeCommits: this.git ? committedWorktrees(this.snap().claims, this.git) : new Map(),
+    };
+  }
+
+  setOptions(o: { commitLimit?: number; pollMs?: number; worktreeScope?: WorktreeScope }): void {
     let reopen = false;
+    if (o.worktreeScope !== undefined && o.worktreeScope !== this.worktreeScope) {
+      this.worktreeScope = o.worktreeScope;
+      this.scheduleEmit();
+    }
     if (o.commitLimit !== undefined && o.commitLimit !== this.baseCommitLimit) {
       this.baseCommitLimit = o.commitLimit;
       this.commitLimit = o.commitLimit;
@@ -367,7 +385,7 @@ export class MonitorController {
     }
     if (gen !== this.gen) return undefined;
     const reply: ActivityDetailReply = { id, result: res.result };
-    if (res.command !== undefined) reply.command = sanitizeText(res.command) + (res.commandTruncated ? '\n… (command truncated)' : '');
+    if (res.command !== undefined) reply.command = sanitizeText(res.command) + (res.commandTruncated ? '\n… (truncated)' : '');
     return reply;
   }
 
@@ -613,7 +631,7 @@ export class MonitorController {
 
     const snap = this.snap();
     const gitSnap = this.git ?? unavailableGit('disabled', limit, this.mode === 'live' ? 'Collecting Git data…' : 'No Git data in this scenario.');
-    const { agents, git } = correlate(snap, gitSnap);
+    const { agents, git } = correlate(snap, gitSnap, this.worktreeScope);
     if (git.message === undefined) delete git.message;
     if (git.repoRoot === undefined) delete git.repoRoot;
 
