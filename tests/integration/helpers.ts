@@ -77,7 +77,10 @@ export class FakeLive implements LiveHandle {
   polls = 0;
   constructor(readonly root: string, readonly session: SessionInfo, readonly onOps: (ops: SourceOp[]) => void, readonly pollMs: number, readonly onError: (e: unknown) => void) {}
   start(): void { this.started = true; }
-  pollNow(): Promise<void> { this.polls++; return Promise.resolve(); }
+  /** When set, the first poll of every new FakeLive stays pending until it resolves (backlog catch-up). */
+  static gate: Promise<void> | undefined;
+  private firstPoll = FakeLive.gate;
+  pollNow(): Promise<void> { this.polls++; return this.firstPoll ?? Promise.resolve(); }
   dispose(): void { this.disposed = true; }
   push(ops: SourceOp[]): void { this.onOps(ops); }
 }

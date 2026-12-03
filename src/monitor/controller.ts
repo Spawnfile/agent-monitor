@@ -119,6 +119,9 @@ export class MonitorController {
   private session: SessionInfo | undefined;
   private liveArgs: { session: SessionInfo; claudeRoot: string; workspaceRoots: string[] } | undefined;
   private loaded = false;
+  /** Initial backlog catch-up of the live source: git triggers from historic rows are coalesced into one request at its end. */
+  private catchingUp = false;
+  private catchUpTrigger = false;
   private liveError: string | undefined;
   private gitCwd: string | undefined;
   private gitInFlight = false;
@@ -230,6 +233,13 @@ export class MonitorController {
     this.liveArgs = { session, claudeRoot, workspaceRoots: workspaceRoots.slice() };
     this.gitCwd = pickGitCwd(session.cwd, workspaceRoots);
     const gen = this.gen;
+    this.catchingUp = true;
+    this.catchUpTrigger = false;
+    const endCatchUp = (): void => {
+      if (gen !== this.gen) return;
+      this.catchingUp = false;
+      if (this.catchUpTrigger) { this.catchUpTrigger = false; void this.requestGit(); }
+    };
     try {
       this.live = this.deps.createLiveSource(
         claudeRoot, session,
@@ -239,10 +249,11 @@ export class MonitorController {
       );
       this.live.start();
       this.live.pollNow().then(
-        () => { if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
-        (e: unknown) => this.onLiveError(gen, e),
+        () => { endCatchUp(); if (gen === this.gen) { this.loaded = true; this.scheduleEmit(); } },
+        (e: unknown) => { endCatchUp(); this.onLiveError(gen, e); },
       );
     } catch (e) {
+      this.catchingUp = false;
       this.onLiveError(gen, e);
     }
     void this.requestGit();
@@ -477,7 +488,8 @@ export class MonitorController {
     }
     const trigger = claims > this.gitTriggers.claims || gitShells > this.gitTriggers.gitShells;
     this.gitTriggers = { claims, gitShells };
-    if (trigger) void this.requestGit();
+    if (trigger && this.catchingUp) this.catchUpTrigger = true;
+    else if (trigger) void this.requestGit();
     else if (this.hasUnplacedCwd(snap)) this.scheduleCwdGit();
     this.scheduleEmit();
   }

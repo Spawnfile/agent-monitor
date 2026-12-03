@@ -5,7 +5,7 @@ import { scenarios, getScenario } from '../../src/mock/scenarios';
 import { LogAccessError } from '../../src/claude/discovery';
 import type { GitSnapshot, SourceOp } from '../../src/monitor/contracts';
 import type { ViewModel } from '../../src/shared/types';
-import { SESSION, deferred, flush, liveHarness, mockController, throwingDeps } from './helpers';
+import { FakeLive, SESSION, deferred, flush, liveHarness, mockController, throwingDeps } from './helpers';
 
 const pw = getScenario('parallel-worktrees')!;
 const allOps = (id: string): SourceOp[] => getScenario(id)!.events.flatMap((e) => e.ops);
@@ -254,6 +254,31 @@ describe('live mode (fake LiveSource + fake collectGit)', () => {
     const claimOps = getScenario('merge-detached')!.events.flatMap((e) => e.ops);
     h.sources[0]!.push(claimOps);
     expect(h.gitCalls).toHaveLength(4);
+  });
+
+  it('coalesces git triggers of a backlog catch-up into one request; live batches trigger as before', async () => {
+    const gate = deferred<void>();
+    FakeLive.gate = gate.promise;
+    const h = liveHarness();
+    try {
+      h.c.openLive(SESSION, '/root', ['/work/repo']);
+    } finally {
+      FakeLive.gate = undefined;
+    }
+    expect(h.gitCalls).toHaveLength(1); // the initial request on open
+    const src = h.sources[0]!;
+    await flush();
+    // Backlog blocks carrying historic claims and git shells: no per-block git request.
+    src.push(allOps('parallel-worktrees'));
+    src.push([]);
+    await flush();
+    expect(h.gitCalls).toHaveLength(1);
+    gate.resolve();
+    await flush();
+    expect(h.gitCalls).toHaveLength(2); // one request for the whole catch-up
+    // A later live batch with a new claim triggers one more.
+    src.push(getScenario('merge-detached')!.events.flatMap((e) => e.ops));
+    expect(h.gitCalls).toHaveLength(3);
   });
 
   it('collectGit rejection maps to git.state error', async () => {
