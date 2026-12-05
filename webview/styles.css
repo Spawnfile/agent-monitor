@@ -853,7 +853,7 @@ body.vscode-dark .dockview-theme-am { color-scheme: dark; }
 .am-pc-glance > .glance { flex: none; border-bottom: none; padding: var(--s2) 0; }
 .am-pc .panel-worktrees { flex: 1; max-height: none; border-bottom: none; }
 .am-pc .wt-list { flex: 1; }
-.am-pc .git-col { height: auto; }
+.am-pc .git-col { height: auto; display: flex; flex-direction: column; }
 .am-pc .git-col > .panel-graph { flex: 1 1 0; }
 .agents-col { display: flex; flex-direction: column; min-height: 0; }
 .agents-col > .panel-agents { flex: 1 1 auto; min-height: 0; }
